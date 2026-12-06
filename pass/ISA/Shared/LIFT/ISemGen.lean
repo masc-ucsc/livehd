@@ -10,16 +10,20 @@ time and emits a plain Lean function, with its proof:
     isem_gen <F> unfolding <h₁> … <hₖ> for <sem_A> … <sem_Z>
 
 For each term `sem_NAME : Stmt S C Γ` (a constant) it emits, in the current namespace:
-- `gen_NAME (f0 : Word w₀) … (c : χ) (s : τ) : Option (Outcome C S.xlen × τ)`, `@[inline]` and
-  `@[irreducible]` (proofs use it through `gen_NAME.eq`, never by unfolding it): the code of
-  the term with the fields `f0 …` as arguments, straight-line machine code (`if`s and `match`es only
-  where the term branches or a memory access may decline);
-- `gen_NAME.eq : gen_NAME f0 … c s = compileRun F sem_NAME (REnv.cons f0 …) c s`, proved by `rfl`: the
-  kernel checks it. So nothing the command does is trusted; a wrong specialization fails the build.
+- `gen_NAME {ρ} (f0 : Word w₀) … (c : χ) (s : τ) (k : Outcome C S.xlen → τ → ρ) (kf : Unit → ρ) : ρ`,
+  `@[inline]` and `@[irreducible]` (proofs use it through `gen_NAME.eq`, never by unfolding it): the
+  code of the term in continuation style (`compileK`) with the fields `f0 …` as arguments,
+  straight-line machine code (`if`s and `match`es only where the term branches or a memory access may
+  decline), each branch ending in `k o s'` or `kf ()`; inlined into a caller that passes its own
+  continuations, no outcome or state is built where the branches join;
+- `gen_NAME.eq : gen_NAME f0 … c s k kf = compileRunK F ρ sem_NAME (REnv.cons f0 …) c s k kf`, proved by
+  `rfl`: the kernel checks it. So nothing the command does is trusted; a wrong specialization fails the
+  build.
 
-**How it specializes** (`peval`): it partially evaluates `compileRun F sem_NAME (REnv.cons f0 …) c s`,
-with the fields, the context and the state as free variables. It unfolds only the compiler's own
-functions (`compileRun`, `compileS`, `compileE`, the `WK` operators, `REnv.get`, the option helpers),
+**How it specializes** (`peval`): it partially evaluates `compileRunK F ρ sem_NAME (REnv.cons f0 …) c s
+k kf`, with the fields, the context, the state and the continuations as free variables. It unfolds only
+the compiler's own functions (`compileRunK`, `compileK`, `compileE`, the `WK` operators, `REnv.get`, the
+option helpers),
 `F` and the helpers named after `unfolding` (the target's own dispatchers and the ISA's `Sig`), and the
 projections of plain structures; it reduces `if`s whose condition is closed (the widths, which are
 literals in a closed term) and `match`es on closed values, and folds closed `UInt32` values to
@@ -36,13 +40,13 @@ open Lean Meta Elab Command Term
 
 /-- The compiler's functions, which the specializer unfolds. -/
 def compilerNames : List Name :=
-  [``compileRun, ``compileS, ``compileE, ``opt2, ``opt3, ``Option.map, ``REnv.get, ``WK.of, ``WK.low2,
+  [``compileRunK, ``compileK, ``compileRun, ``compileS, ``compileE, ``opt2, ``opt3, ``Option.map, ``REnv.get, ``WK.of, ``WK.low2,
    ``WK.low1, ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat,
    ``WK.ofBool, ``WK.bit, ``WK.T, ``Rep, ``Word, ``LIFT.ISem.Sig]
 
 /-- The compiler's functions that must not be left in a specialized function. -/
 def residueNames : List Name :=
-  [``compileRun, ``compileS, ``compileE, ``opt2, ``opt3, ``REnv.get, ``WK.of, ``WK.low2, ``WK.low1,
+  [``compileRunK, ``compileK, ``compileRun, ``compileS, ``compileE, ``opt2, ``opt3, ``REnv.get, ``WK.of, ``WK.low2, ``WK.low1,
    ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat, ``WK.ofBool, ``WK.bit]
 
 /-- A closed `UInt32` value as a literal (the kernel checks the `rfl` proof, so the evaluation is not
@@ -104,7 +108,7 @@ partial def ctxTys (g : Lean.Expr) : MetaM (List Lean.Expr) := do
   let g ← whnf g
   if g.isAppOfArity ``List.cons 3 then return g.appFn!.appArg! :: (← ctxTys g.appArg!) else return []
 
-/-- Specialize `compileRun F` on the term `tn`; emit `gen_NAME` and `gen_NAME.eq`. Returns the size of
+/-- Specialize `compileRunK F` on the term `tn`; emit `gen_NAME` and `gen_NAME.eq`. Returns the size of
 the body. -/
 def genOne (F : Lean.Expr) (extra : List Name) (tn : Name) (ns : Name) : TermElabM Nat := do
   let tE := Lean.mkConst tn
@@ -118,28 +122,37 @@ def genOne (F : Lean.Expr) (extra : List Name) (tn : Name) (ns : Name) : TermEla
   let fieldDecls ← ts.toArray.mapIdxM fun i t => do
     let fT ← whnf (mkApp (Lean.mkConst ``Rep) t)
     pure (Name.mkSimple s!"f{i}", fun _ => pure fT)
+  -- the continuations' types: `Outcome C S.xlen → τ → ρ` and `Unit → ρ`
+  let oTy ← mkAppM ``Outcome #[fty.appFn!.appFn!.appArg!, ← mkAppM ``Sig.xlen #[fty.appFn!.appFn!.appFn!.appArg!]]
+  withLocalDecl `ρ .implicit (Lean.mkSort 1) fun ρ => do
   withLocalDeclsD fieldDecls fun fs => do
   withLocalDeclD `c χ fun c => do
   withLocalDeclD `s τ fun s => do
+    let kTy ← mkArrow oTy (← mkArrow τ ρ)
+    let kfTy ← mkArrow (Lean.mkConst ``Unit) ρ
+    withLocalDeclD `k kTy fun k => do
+    withLocalDeclD `kf kfTy fun kf => do
     let mut renv ← mkAppOptM ``REnv.nil #[]
     for i in [0:fs.size] do
       let j := fs.size - 1 - i
       renv ← mkAppOptM ``REnv.cons #[ts[j]!, none, fs[j]!, renv]
-    let rhs ← mkAppM ``compileRun #[F, tE, renv, c, s]
+    let rhs ← mkAppOptM ``compileRunK #[none, none, none, none, F, ρ, none, tE, renv, c, s, k, kf]
     let rhs ← instantiateMVars rhs
     let fName := F.getAppFn.constName?.getD Name.anonymous
     let allowed : Name → Bool := fun nm =>
       compilerNames.any (·.isPrefixOf nm) || extra.any (·.isPrefixOf nm) || tn.isPrefixOf nm ||
         fName.isPrefixOf nm
     let body ← peval allowed rhs
-    if body.isAppOf ``Option.none then throwError "isem_gen: {tn} is not compiled (its code is `none`)"
+    -- not compiled: `compileK`'s outer `none` (the code is then `kf ()`)
+    let code ← peval allowed (← mkAppOptM ``compileK #[none, none, none, none, F, ρ, none, tE])
+    if code.isAppOf ``Option.none then throwError "isem_gen: {tn} is not compiled (its code is `none`)"
     let used := body.getUsedConstants
     if let some r := residueNames.find? used.contains then
       throwError "isem_gen: the specialization of {tn} still calls {r}"
     let base := tn.getString!
     let short := if base.startsWith "sem_" then (base.drop 4).toString else base
     let gName := ns ++ Name.mkSimple ("gen_" ++ short)
-    let args := fs ++ #[c, s]
+    let args := #[ρ] ++ fs ++ #[c, s, k, kf]
     let val ← mkLambdaFVars args body
     let gTy ← inferType val
     let dv : DefinitionVal :=

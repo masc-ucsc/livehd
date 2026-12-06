@@ -78,6 +78,10 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.ISem.compileE_sound
 #audit_axioms LIFT.ISem.compileS_sound
 #audit_axioms LIFT.ISem.compileRun_sound
+-- the code in continuation style (each branch ends in a continuation, no outcome or state built where
+-- branches join) is the direct code with its continuations, for every term
+#audit_axioms LIFT.ISem.compileK_eq
+#audit_axioms LIFT.ISem.compileRunK_eq
 -- the RTL link (`RTL.lean`, milestone M3a): an engine with the contract has the reference's events;
 -- the model's refinement from one obligation per step; an engine's streams equal a design's that
 -- passes its refinement-map check (verdicts of any route, fp verdicts), as a prefix, and its results

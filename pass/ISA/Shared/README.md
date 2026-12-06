@@ -13,7 +13,7 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 | `LIFT/ISemReify.lean` | the reifier: `isem_reify` and `isem_table` read a reference model's instructions into `ISem` terms, with their proofs |
 | `LIFT/ISemSim.lean` | the simulation theorem, once for every term: under a simulation between two interfaces, a term gives the same outcome and related states on both (`Stmt.run_sim`, milestone G2) |
 | `LIFT/ISemBridge.lean` | the reifier's proof for a second model: `isem_bridge` proves a second model's step equal to a term under hypotheses; `isem_unfold`; the control `#isem_bridge_refuses` (milestone G2) |
-| `LIFT/ISemCompile.lean` | the compiler from terms to machine-word code over a target interface (`FIface`), and its theorem, once for every term (`compileRun_sound`, milestone G3) |
+| `LIFT/ISemCompile.lean` | the compiler from terms to machine-word code over a target interface (`FIface`), and its theorem, once for every term (`compileRun_sound`, milestone G3); the code in continuation style and its meaning (`compileRunK_eq`) |
 | `LIFT/ISemGen.lean` | the specializer `isem_gen`: emits one plain function per term, the compiler's code with the term fixed, and its proof by `rfl` (milestone G3) |
 | `LIFT/RTL.lean` | the RTL link (milestone M3a): an ISA reference's runs as runs of a channel spec (`EventMap`, `IsaRef.exec`, `IsaEngine.exec`), and `fast_rtl_streams`: an engine's streams equal a design's that passes its refinement-map check, once for every spec, reference, engine, design and map |
 | `LIFT/RTLToyCert.lean`, `LIFT/RTLToy.lean` | the toy instance of the RTL link (M3a's self-test): a counter spec certificate exported by lhd (its literal), a toy engine proved to refine it by evaluating the certificate in the kernel, `rtl_streams` for every design that passes its check against it |
@@ -127,11 +127,16 @@ target is an `FIface S C χ τ`: a context `χ` (the state before the instructio
 and changed in machine words, its memory accesses allowed to decline. `compileS t` is the code of a
 term (`none` for a constructor not compiled); `compileRun_sound`: under the target's interface lemmas
 (`FIface.Sound F I V Ok`), when the code returns an outcome and a state, the term run on the view `V`
-gives the same outcome and the view of that state.
+gives the same outcome and the view of that state. `compileK t` is the same code in continuation
+style: each branch ends in a continuation, `k o s'` for the outcome and the state after or `kf ()`
+where an access declines, so a caller that inlines it builds no outcome or state where the branches
+join; `compileRunK_eq` (from `compileK_eq`, by induction on `Stmt`): it is the direct code with its
+continuations.
 
 `LIFT/ISemGen.lean`: `isem_gen F unfolding <helpers> for <terms>` specializes the compiler on each
 closed term (partial evaluation with the unfolding restricted to the compiler, `F` and the helpers)
-and emits `gen_NAME` with `gen_NAME.eq : gen_NAME … = compileRun F sem_NAME …`, proved by `rfl`.
+and emits `gen_NAME` in continuation style with `gen_NAME.eq : gen_NAME … k kf = compileRunK F ρ
+sem_NAME … k kf`, proved by `rfl`.
 
 ## Next
 

@@ -224,6 +224,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- from the compiler's theorem and `semOf.sound`, its step as `Arch`'s driver step on the view, its loops,
 -- and its contract
 #audit_axioms LIFTRVSail.Gen.genFin_spec
+#audit_axioms LIFTRVSail.Gen.genK_spec
+#audit_axioms LIFTRVSail.Gen.armK_stop
 #audit_axioms LIFTRVSail.Gen.arm3
 #audit_axioms LIFTRVSail.Gen.arm2
 #audit_axioms LIFTRVSail.Gen.itype_gen

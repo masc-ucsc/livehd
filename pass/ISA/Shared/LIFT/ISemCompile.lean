@@ -32,6 +32,11 @@ term some other way. The code it gives returns `none` when a memory access decli
 
 **The theorem** (`compileRun_sound`), by induction on `Expr` and `Stmt`: when the code returns an
 outcome and a state, the term run on the view gives the same outcome and the view of that state.
+
+**Continuation style** (`compileK`, `compileRunK`): the same code ending in a call of a continuation,
+`k o s'` for the outcome and the state after or `kf ()` when an access declines, so that no outcome or
+state is built where the branches of a term join (a caller that inlines it passes its own continuation,
+and each branch ends in it). Its meaning is the direct code's (`compileK_eq`, `compileRunK_eq`).
 -/
 import LIFT.ISem
 
@@ -702,6 +707,53 @@ outcome and the state after, or `none` (not compiled, or an access the target de
   | some f => f env c s s
   | none => none
 
+/-- A statement as code in continuation style: given the fields, the context, the state before the
+instruction, the current state, a continuation `k` for the outcome and the state after, and `kf` for an
+access the target declines, the code ends in a call of `k` or `kf`. The outer `none`: as `compileS`. -/
+def compileK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) :
+    {Γ : List Ty} → Stmt S C Γ →
+      Option (REnv Γ → χ → τ → τ → (Outcome C S.xlen → τ → ρ) → (Unit → ρ) → ρ)
+  | _, .ret => some fun _ _ _ s k _ => k .retire s
+  | _, .trap e v => (compileE F v).map fun fv env c s0 s k _ => k (.trap e (Word.abs (fv env c s0))) s
+  | _, .wreg r v t => opt3 (compileE F r) (compileE F v) (compileK F ρ t) fun fr fv ft env c s0 s k kf =>
+    ft env c s0 (F.wrReg c s (fr env c s0) (fv env c s0)) k kf
+  | _, .setpc v t => opt2 (compileE F v) (compileK F ρ t) fun fv ft env c s0 s k kf =>
+    ft env c s0 (F.setPc c s (fv env c s0)) k kf
+  | _, .wcsr _ _ _ => none
+  | _, .ite b x y => opt3 (compileE F b) (compileK F ρ x) (compileK F ρ y) fun fb fx fy env c s0 s k kf =>
+    if fb env c s0 then fx env c s0 s k kf else fy env c s0 s k kf
+  | _, .load n a t => opt2 (compileE F a) (compileK F ρ t) fun fa ft env c s0 s k kf =>
+    match F.rdMem c s n (fa env c s0) with
+    | some v => ft (.cons v env) c s0 s k kf
+    | none => kf ()
+  | _, .store n a v t => opt3 (compileE F a) (compileE F v) (compileK F ρ t) fun fa fv ft env c s0 s k kf =>
+    match F.wrMem c s n (fa env c s0) (fv env c s0) with
+    | some s' => ft env c s0 s' k kf
+    | none => kf ()
+  | _, .rdcsr _ _ => none
+  | _, .wrcsr _ _ _ => none
+  | _, .xret _ => none
+  | _, .illegal => some fun _ _ _ s k _ => k .illegal s
+  | _, .wait => some fun _ _ _ s k _ => k .wait s
+  | _, .trapAt e a => (compileE F a).map fun fa env c s0 s k _ => k (.trapAt e (Word.abs (fa env c s0))) s
+
+/-- One instruction as code in continuation style, from the state `s`: `k` of the outcome and the
+state after, or `kf ()` (not compiled, or an access the target declines). -/
+@[inline] def compileRunK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) {Γ : List Ty}
+    (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ) (k : Outcome C S.xlen → τ → ρ) (kf : Unit → ρ) : ρ :=
+  match compileK F ρ t with
+  | some f => f env c s s k kf
+  | none => kf ()
+
+/-- Direct-style code with continuations: `k` of what it returns, `kf ()` on `none`. -/
+@[inline] def toK {S : Sig} {C χ τ ρ : Type} {Γ : List Ty}
+    (f : REnv Γ → χ → τ → τ → Option (Outcome C S.xlen × τ)) :
+    REnv Γ → χ → τ → τ → (Outcome C S.xlen → τ → ρ) → (Unit → ρ) → ρ :=
+  fun env c s0 s k kf =>
+    match f env c s0 s with
+    | some (o, s') => k o s'
+    | none => kf ()
+
 /-! ## The theorem -/
 
 section Sound
@@ -1018,5 +1070,73 @@ theorem compileRun_sound (hF : F.Sound I V Ok) {Γ : List Ty} (t : Stmt S C Γ) 
   · simp at h
 
 end Sound
+
+/-! ## Continuation style: the direct code with its continuations -/
+
+section Cont
+
+variable {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type)
+
+/-- **The code in continuation style is the direct code with its continuations**, for every term (by
+induction on `Stmt`): the same constructors compile, and the code calls `k` with what the direct code
+returns, or `kf ()` where it returns `none`. -/
+theorem compileK_eq : ∀ {Γ : List Ty} (t : Stmt S C Γ), compileK F ρ t = (compileS F t).map toK := by
+  intro Γ t
+  induction t with
+  | ret => rfl
+  | trap e v =>
+    simp only [compileK, compileS]
+    cases compileE F v <;> rfl
+  | wreg r v t ih =>
+    simp only [compileK, compileS, ih]
+    cases compileE F r <;> cases compileE F v <;> cases compileS F t <;> rfl
+  | setpc v t ih =>
+    simp only [compileK, compileS, ih]
+    cases compileE F v <;> cases compileS F t <;> rfl
+  | wcsr _ _ _ _ => rfl
+  | ite b x y ihx ihy =>
+    simp only [compileK, compileS, ihx, ihy]
+    cases compileE F b <;> cases compileS F x <;> cases compileS F y <;> try rfl
+    simp only [opt3, Option.map_some, Option.some.injEq]
+    funext env c s0 s k kf
+    simp only [toK]
+    split <;> rfl
+  | load n a t ih =>
+    simp only [compileK, compileS, ih]
+    cases compileE F a <;> cases compileS F t <;> try rfl
+    simp only [opt2, Option.map_some, Option.some.injEq]
+    funext env c s0 s k kf
+    simp only [toK]
+    split <;> rfl
+  | store n a v t ih =>
+    simp only [compileK, compileS, ih]
+    cases compileE F a <;> cases compileE F v <;> cases compileS F t <;> try rfl
+    simp only [opt3, Option.map_some, Option.some.injEq]
+    funext env c s0 s k kf
+    simp only [toK]
+    split <;> rfl
+  | rdcsr _ _ _ => rfl
+  | wrcsr _ _ _ _ => rfl
+  | xret _ _ => rfl
+  | illegal => rfl
+  | wait => rfl
+  | trapAt e a =>
+    simp only [compileK, compileS]
+    cases compileE F a <;> rfl
+
+/-- **One instruction in continuation style**: `k` of the outcome and state the direct code returns,
+or `kf ()` where it returns `none`. With `compileRun_sound`, the continuation is called only with the
+outcome the term gives on the view and a state whose view is the term's. -/
+theorem compileRunK_eq {Γ : List Ty} (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ)
+    (k : Outcome C S.xlen → τ → ρ) (kf : Unit → ρ) :
+    compileRunK F ρ t env c s k kf =
+      match compileRun F t env c s with
+      | some (o, s') => k o s'
+      | none => kf () := by
+  unfold compileRunK compileRun
+  rw [compileK_eq]
+  cases compileS F t <;> rfl
+
+end Cont
 
 end LIFT.ISem

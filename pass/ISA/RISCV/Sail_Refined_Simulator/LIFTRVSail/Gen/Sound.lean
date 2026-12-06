@@ -4,10 +4,11 @@
 
 `genStepF_spec`: one step of `gen` (`Gen/Step.lean`) satisfies M2.3's `RSpec` from every state with
 `Fast`'s invariant: its next state keeps the invariant and is `Arch.driverStep` on the view, or `Arch`
-stops and the state is unchanged. One lemma does every arm (`genFin_spec`):
+stops and the state is unchanged. One lemma does every arm (`genK_spec`, from `genFin_spec`):
 - the fetched word decodes to the instruction `i` (`Arch.ext_decode`; the decoder's facts are M2.3's,
   `decode_spec`), and `semOf i` is the kind's term with the decoder's fields (`rfl`);
-- the generated function is `compileRun` of the term (`gen_NAME.eq`, from the specializer);
+- the generated function is the compiler's code of the term in continuation style (`gen_NAME.eq`, from
+  the specializer), which is the direct code with the arm's continuations (`compileRunK_eq`);
 - when it retires: the compiler's theorem on `Fast`'s state (`compileRun_arch`) and `semOf.sound`
   (`execute_eq_isem`) give `execute (preExec m) i = (.Retire_Success, afterExec …)`, which is what M2.3's
   `fast_retire` takes; otherwise the slow path's lemma (`slowF_spec`).
@@ -94,6 +95,49 @@ theorem genFin_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : r
     rw [execute_eq_isem hsem]; exact hrun
   next => exact slowF_spec m h
 
+/-- The continuations `gen`'s arms pass at `m` (`genStepF`'s `retK done slow` and `slow`). -/
+abbrev armK (m : M) : Outcome ExceptionType 32 → CS → R :=
+  retK (fun npc x pages => fin npc x pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k)
+    (fun _ => slowF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k)
+
+/-- The slow path from `m`, as the arms' second continuation. -/
+abbrev armKf (m : M) : Unit → R :=
+  fun _ => slowF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k
+
+/-- **Every arm of `gen`'s step, in continuation style**: the arm runs the code of `t` from `start m`
+with the continuations `armK m` and `armKf m`; by `compileRunK_eq` it is `genFin` of the direct code. -/
+theorem genK_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
+    (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr)
+    (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i)
+    {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : REnv Γ) (hsem : semOf i = some ⟨Γ, t, env.abs⟩)
+    (y : R) (hy : y = compileRunK fastIface R t env m (start m) (armK m) (armKf m)) : RSpec m y := by
+  subst hy
+  rw [compileRunK_eq]
+  have e := genFin_spec m h hirq hpc hlow i hdec t env hsem _ rfl
+  revert e
+  rcases compileRun fastIface t env m (start m) with _ | ⟨o, s'⟩
+  · exact id
+  · cases o <;> exact id
+
+/-- A step of an arm that stops is the slow path's stop: the state is unchanged. -/
+theorem armK_stop {Γ : List Ty} {t : Stmt isemSig ExceptionType Γ} {env : REnv Γ} {c : M} {s : CS}
+    {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64} {mip : UInt32}
+    {minc cnt : Bool} {k : K} {pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k'}
+    (h : compileRunK fastIface R t env c s
+      (retK (fun npc x pages => fin npc x pages minstret mcycle mtime mip cnt k)
+        (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k))
+      (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k) =
+        .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
+    (⟨pc', x', pages', minstret', mcycle', mtime', mip', minc', cnt', k'⟩ : M) =
+      ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ := by
+  rw [compileRunK_eq] at h
+  split at h
+  · rename_i o s' _
+    cases o
+    · exact absurd h fin_ne_stop
+    all_goals exact slowF_stop h
+  · exact slowF_stop h
+
 /-! ## The arms by format: the decoder's fields as the term's -/
 
 /-- An arm with three fields: their values `e0 e1 e2` are the instruction's fields. -/
@@ -102,10 +146,9 @@ theorem arm3 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.
     {t0 t1 t2 : Ty} (t : Stmt isemSig ExceptionType [t0, t1, t2]) (f0 : Rep t0) (f1 : Rep t1) (f2 : Rep t2)
     (e0 : t0.denote) (e1 : t1.denote) (e2 : t2.denote) (h0 : Rep.abs f0 = e0) (h1 : Rep.abs f1 = e1)
     (h2 : Rep.abs f2 = e2) (hsem : semOf i = some ⟨_, t, .cons e0 (.cons e1 (.cons e2 .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons f0 (.cons f1 (.cons f2 .nil))) m (start m)) :
-    RSpec m (genFin r m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
-  refine genFin_spec m h hirq hpc hlow i hdec t _ ?_ r hr
+    (y : R) (hy : y = compileRunK fastIface R t (.cons f0 (.cons f1 (.cons f2 .nil))) m (start m) (armK m) (armKf m)) :
+    RSpec m y := by
+  refine genK_spec m h hirq hpc hlow i hdec t _ ?_ y hy
   show semOf i = some ⟨_, t, .cons (Rep.abs f0) (.cons (Rep.abs f1) (.cons (Rep.abs f2) .nil))⟩
   rw [h0, h1, h2]; exact hsem
 
@@ -115,10 +158,9 @@ theorem arm2 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.
     {t0 t1 : Ty} (t : Stmt isemSig ExceptionType [t0, t1]) (f0 : Rep t0) (f1 : Rep t1)
     (e0 : t0.denote) (e1 : t1.denote) (h0 : Rep.abs f0 = e0) (h1 : Rep.abs f1 = e1)
     (hsem : semOf i = some ⟨_, t, .cons e0 (.cons e1 .nil)⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons f0 (.cons f1 .nil)) m (start m)) :
-    RSpec m (genFin r m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
-  refine genFin_spec m h hirq hpc hlow i hdec t _ ?_ r hr
+    (y : R) (hy : y = compileRunK fastIface R t (.cons f0 (.cons f1 .nil)) m (start m) (armK m) (armKf m)) :
+    RSpec m y := by
+  refine genK_spec m h hirq hpc hlow i hdec t _ ?_ y hy
   show semOf i = some ⟨_, t, .cons (Rep.abs f0) (.cons (Rep.abs f1) .nil)⟩
   rw [h0, h1]; exact hsem
 
@@ -134,75 +176,75 @@ local notation "RS1" => (rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5
 local notation "RS2" => (rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5
 local notation "RD" => (rdOf (rd32 m.pages m.pc)).toBitVec.setWidth 5
 local notation "IMMI" => (rd32 m.pages m.pc).toBitVec.extractLsb 31 20
-local notation "GF" r => RSpec m (genFin r m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k)
+local notation "GK" y => RSpec m y
 
 theorem itype_gen (op : iop) (hop : opOf W = 0x13) (hdec : ext_decode (view m).1 (W).toBitVec = .ITYPE IMMI RS1 RD op)
     (t : Stmt isemSig ExceptionType [.bv 12, .bv 5, .bv 5])
     (hsem : semOf (.ITYPE IMMI RS1 RD op) = some ⟨_, t, .cons IMMI (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem y hy
 
 theorem load_gen (u : Bool) (width : Nat) (hop : opOf W = 0x03)
     (hdec : ext_decode (view m).1 (W).toBitVec = .LOAD IMMI RS1 RD u width)
     (t : Stmt isemSig ExceptionType [.bv 12, .bv 5, .bv 5])
     (hsem : semOf (.LOAD IMMI RS1 RD u width) = some ⟨_, t, .cons IMMI (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem y hy
 
 theorem jalr_gen (hop : opOf W = 0x67) (hdec : ext_decode (view m).1 (W).toBitVec = .JALR IMMI RS1 RD)
     (t : Stmt isemSig ExceptionType [.bv 12, .bv 5, .bv 5])
     (hsem : semOf (.JALR IMMI RS1 RD) = some ⟨_, t, .cons IMMI (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem y hy
 
 /-- The fields `(rs2, rs1, rd)`: the register operations and M. -/
 theorem rtype_gen (op : rop) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .RTYPE RS2 RS1 RD op)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.RTYPE RS2 RS1 RD op) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
 
 theorem mul_gen (op : mul_op) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .MUL RS2 RS1 RD op)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.MUL RS2 RS1 RD op) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
 
 theorem div_gen (u : Bool) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .DIV RS2 RS1 RD u)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.DIV RS2 RS1 RD u) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
 
 theorem rem_gen (u : Bool) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .REM RS2 RS1 RD u)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.REM RS2 RS1 RD u) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
 
 theorem shift_gen (op : sop) (hop : opOf W = 0x13)
     (hdec : ext_decode (view m).1 (W).toBitVec = .SHIFTIOP ((W).toBitVec.extractLsb 25 20) RS1 RD op)
     (t : Stmt isemSig ExceptionType [.bv 6, .bv 5, .bv 5])
     (hsem : semOf (.SHIFTIOP ((W).toBitVec.extractLsb 25 20) RS1 RD op) =
       some ⟨_, t, .cons ((W).toBitVec.extractLsb 25 20) (.cons RS1 (.cons RD .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (W >>> 20) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (f20_6 W) rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (W >>> 20) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (f20_6 W) rfl rfl hsem y hy
 
 theorem utype_gen (op : uop) (c : UInt32) (hop : opOf W = c) (hc : c &&& 3 = 3)
     (hdec : ext_decode (view m).1 (W).toBitVec = .UTYPE ((W).toBitVec.extractLsb 31 12) RD op)
     (t : Stmt isemSig ExceptionType [.bv 20, .bv 5])
     (hsem : semOf (.UTYPE ((W).toBitVec.extractLsb 31 12) RD op) = some ⟨_, t, .cons ((W).toBitVec.extractLsb 31 12) (.cons RD .nil)⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (W >>> 12) (.cons (rdOf W) .nil)) m (start m)) : GF r :=
-  arm2 m h hirq hpc (low_of_op _ _ hop hc) _ hdec t _ _ _ _ (f12_20 W) rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (W >>> 12) (.cons (rdOf W) .nil)) m (start m) (armK m) (armKf m)) : GK y :=
+  arm2 m h hirq hpc (low_of_op _ _ hop hc) _ hdec t _ _ _ _ (f12_20 W) rfl hsem y hy
 
 theorem branch_gen (op : bop) (hop : opOf W = 0x63)
     (hdec : ext_decode (view m).1 (W).toBitVec = .BTYPE ((W).toBitVec.extractLsb 31 31 ++ (W).toBitVec.extractLsb 7 7 ++
@@ -211,18 +253,18 @@ theorem branch_gen (op : bop) (hop : opOf W = 0x63)
     (hsem : semOf (.BTYPE ((W).toBitVec.extractLsb 31 31 ++ (W).toBitVec.extractLsb 7 7 ++ (W).toBitVec.extractLsb 30 25 ++
       (W).toBitVec.extractLsb 11 8 ++ 0#1) RS2 RS1 op) = some ⟨_, t, .cons ((W).toBitVec.extractLsb 31 31 ++
         (W).toBitVec.extractLsb 7 7 ++ (W).toBitVec.extractLsb 30 25 ++ (W).toBitVec.extractLsb 11 8 ++ 0#1) (.cons RS2 (.cons RS1 .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (immB W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immB_f W) rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (immB W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immB_f W) rfl rfl hsem y hy
 
 theorem store_gen (width : Nat) (hop : opOf W = 0x23)
     (hdec : ext_decode (view m).1 (W).toBitVec = .STORE ((W).toBitVec.extractLsb 31 25 ++ (W).toBitVec.extractLsb 11 7) RS2 RS1 width)
     (t : Stmt isemSig ExceptionType [.bv 12, .bv 5, .bv 5])
     (hsem : semOf (.STORE ((W).toBitVec.extractLsb 31 25 ++ (W).toBitVec.extractLsb 11 7) RS2 RS1 width) =
       some ⟨_, t, .cons ((W).toBitVec.extractLsb 31 25 ++ (W).toBitVec.extractLsb 11 7) (.cons RS2 (.cons RS1 .nil))⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (immS W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m)) : GF r :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immS_f W) rfl rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (immS W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immS_f W) rfl rfl hsem y hy
 
 theorem jal_gen (hop : opOf W = 0x6f)
     (hdec : ext_decode (view m).1 (W).toBitVec = .JAL ((W).toBitVec.extractLsb 31 31 ++ (W).toBitVec.extractLsb 19 12 ++
@@ -232,22 +274,22 @@ theorem jal_gen (hop : opOf W = 0x6f)
       (W).toBitVec.extractLsb 30 25 ++ (W).toBitVec.extractLsb 24 21 ++ 0#1) RD) = some ⟨_, t, .cons
         ((W).toBitVec.extractLsb 31 31 ++ (W).toBitVec.extractLsb 19 12 ++ (W).toBitVec.extractLsb 20 20 ++
           (W).toBitVec.extractLsb 30 25 ++ (W).toBitVec.extractLsb 24 21 ++ 0#1) (.cons RD .nil)⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (immJ W) (.cons (rdOf W) .nil)) m (start m)) : GF r :=
-  arm2 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ (immJ_f W) rfl hsem r hr
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (immJ W) (.cons (rdOf W) .nil)) m (start m) (armK m) (armKf m)) : GK y :=
+  arm2 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ (immJ_f W) rfl hsem y hy
 
 theorem fence_gen (hw : W &&& 0xF00FFFFF = 0x0000000F) (t : Stmt isemSig ExceptionType [.bv 4, .bv 4])
     (hsem : semOf (.FENCE ((W).toBitVec.extractLsb 27 24) ((W).toBitVec.extractLsb 23 20)) =
       some ⟨_, t, .cons ((W).toBitVec.extractLsb 27 24) (.cons ((W).toBitVec.extractLsb 23 20) .nil)⟩)
-    (r : Option (Outcome ExceptionType 32 × CS))
-    (hr : r = compileRun fastIface t (.cons (W >>> 24) (.cons (W >>> 20) .nil)) m (start m)) : GF r := by
+    (y : R)
+    (hy : y = compileRunK fastIface R t (.cons (W >>> 24) (.cons (W >>> 20) .nil)) m (start m) (armK m) (armKf m)) : GK y := by
   have hlow : W &&& 3 = 3 := by
     have e : (W &&& 0xF00FFFFF) &&& 3 = 0x0000000F &&& 3 := by rw [hw]
     refine Eq.trans ?_ e
     apply UInt32.toBitVec_inj.mp
     simp only [UInt32.toBitVec_and, BitVec.and_assoc]
     congr 1
-  exact arm2 m h hirq hpc hlow _ (fence_dec _ _ hw) t _ _ _ _ (f24_4 W) (f20_4 W) hsem r hr
+  exact arm2 m h hirq hpc hlow _ (fence_dec _ _ hw) t _ _ _ _ (f24_4 W) (f20_4 W) hsem y hy
 
 end Arms
 
@@ -269,198 +311,188 @@ theorem genStepF_spec (m : M) (h : Inv m) :
     | lui rd imm =>
       obtain ⟨h1, rfl, rfl⟩ := hspec
       exact utype_gen m h hirq hpc .LUI _ h1 (by decide)
-        (by rw [← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1]; rfl) sem_LUI rfl _ (gen_LUI.eq _ _ m (start m))
+        (by rw [← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1]; rfl) sem_LUI rfl _ (gen_LUI.eq _ _ m (start m) _ _)
     | auipc rd imm =>
       obtain ⟨h1, rfl, rfl⟩ := hspec
       exact utype_gen m h hirq hpc .AUIPC _ h1 (by decide)
-        (by rw [← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1]; rfl) sem_AUIPC rfl _ (gen_AUIPC.eq _ _ m (start m))
+        (by rw [← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1]; rfl) sem_AUIPC rfl _ (gen_AUIPC.eq _ _ m (start m) _ _)
     | jal rd imm =>
       obtain ⟨h1, rfl, rfl⟩ := hspec
       exact jal_gen m h hirq hpc h1 (by rw [← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1]; rfl)
-        sem_JAL rfl _ (gen_JAL.eq _ _ m (start m))
+        sem_JAL rfl _ (gen_JAL.eq _ _ m (start m) _ _)
     | jalr rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact jalr_gen m h hirq hpc h1 (by rw [← rs1_eq, ← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_JALR rfl _ (gen_JALR.eq _ _ _ m (start m))
+        sem_JALR rfl _ (gen_JALR.eq _ _ _ m (start m) _ _)
     | beq a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact branch_gen m h hirq hpc .BEQ h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_BEQ rfl _ (gen_BEQ.eq _ _ _ m (start m))
+        sem_BEQ rfl _ (gen_BEQ.eq _ _ _ m (start m) _ _)
     | bne a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact branch_gen m h hirq hpc .BNE h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_BNE rfl _ (gen_BNE.eq _ _ _ m (start m))
+        sem_BNE rfl _ (gen_BNE.eq _ _ _ m (start m) _ _)
     | blt a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact branch_gen m h hirq hpc .BLT h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_BLT rfl _ (gen_BLT.eq _ _ _ m (start m))
+        sem_BLT rfl _ (gen_BLT.eq _ _ _ m (start m) _ _)
     | bge a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact branch_gen m h hirq hpc .BGE h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_BGE rfl _ (gen_BGE.eq _ _ _ m (start m))
+        sem_BGE rfl _ (gen_BGE.eq _ _ _ m (start m) _ _)
     | bltu a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact branch_gen m h hirq hpc .BLTU h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_BLTU rfl _ (gen_BLTU.eq _ _ _ m (start m))
+        sem_BLTU rfl _ (gen_BLTU.eq _ _ _ m (start m) _ _)
     | bgeu a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact branch_gen m h hirq hpc .BGEU h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_BGEU rfl _ (gen_BGEU.eq _ _ _ m (start m))
+        sem_BGEU rfl _ (gen_BGEU.eq _ _ _ m (start m) _ _)
     | lb rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact load_gen m h hirq hpc false 1 h1 (by dec_itype_tac h1 h2) sem_LB rfl _ (gen_LB.eq _ _ _ m (start m))
+      exact load_gen m h hirq hpc false 1 h1 (by dec_itype_tac h1 h2) sem_LB rfl _ (gen_LB.eq _ _ _ m (start m) _ _)
     | lh rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact load_gen m h hirq hpc false 2 h1 (by dec_itype_tac h1 h2) sem_LH rfl _ (gen_LH.eq _ _ _ m (start m))
+      exact load_gen m h hirq hpc false 2 h1 (by dec_itype_tac h1 h2) sem_LH rfl _ (gen_LH.eq _ _ _ m (start m) _ _)
     | lw rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact load_gen m h hirq hpc false 4 h1 (by dec_itype_tac h1 h2) sem_LW rfl _ (gen_LW.eq _ _ _ m (start m))
+      exact load_gen m h hirq hpc false 4 h1 (by dec_itype_tac h1 h2) sem_LW rfl _ (gen_LW.eq _ _ _ m (start m) _ _)
     | lbu rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact load_gen m h hirq hpc true 1 h1 (by dec_itype_tac h1 h2) sem_LBU rfl _ (gen_LBU.eq _ _ _ m (start m))
+      exact load_gen m h hirq hpc true 1 h1 (by dec_itype_tac h1 h2) sem_LBU rfl _ (gen_LBU.eq _ _ _ m (start m) _ _)
     | lhu rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact load_gen m h hirq hpc true 2 h1 (by dec_itype_tac h1 h2) sem_LHU rfl _ (gen_LHU.eq _ _ _ m (start m))
+      exact load_gen m h hirq hpc true 2 h1 (by dec_itype_tac h1 h2) sem_LHU rfl _ (gen_LHU.eq _ _ _ m (start m) _ _)
     | sb a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact store_gen m h hirq hpc 1 h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_SB rfl _ (gen_SB.eq _ _ _ m (start m))
+        sem_SB rfl _ (gen_SB.eq _ _ _ m (start m) _ _)
     | sh a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact store_gen m h hirq hpc 2 h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_SH rfl _ (gen_SH.eq _ _ _ m (start m))
+        sem_SH rfl _ (gen_SH.eq _ _ _ m (start m) _ _)
     | sw a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
       exact store_gen m h hirq hpc 4 h1 (by rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl)
-        sem_SW rfl _ (gen_SW.eq _ _ _ m (start m))
+        sem_SW rfl _ (gen_SW.eq _ _ _ m (start m) _ _)
     | addi rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact itype_gen m h hirq hpc .ADDI h1 (by dec_itype_tac h1 h2) sem_ADDI rfl _ (gen_ADDI.eq _ _ _ m (start m))
+      exact itype_gen m h hirq hpc .ADDI h1 (by dec_itype_tac h1 h2) sem_ADDI rfl _ (gen_ADDI.eq _ _ _ m (start m) _ _)
     | slti rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact itype_gen m h hirq hpc .SLTI h1 (by dec_itype_tac h1 h2) sem_SLTI rfl _ (gen_SLTI.eq _ _ _ m (start m))
+      exact itype_gen m h hirq hpc .SLTI h1 (by dec_itype_tac h1 h2) sem_SLTI rfl _ (gen_SLTI.eq _ _ _ m (start m) _ _)
     | sltiu rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact itype_gen m h hirq hpc .SLTIU h1 (by dec_itype_tac h1 h2) sem_SLTIU rfl _ (gen_SLTIU.eq _ _ _ m (start m))
+      exact itype_gen m h hirq hpc .SLTIU h1 (by dec_itype_tac h1 h2) sem_SLTIU rfl _ (gen_SLTIU.eq _ _ _ m (start m) _ _)
     | xori rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact itype_gen m h hirq hpc .XORI h1 (by dec_itype_tac h1 h2) sem_XORI rfl _ (gen_XORI.eq _ _ _ m (start m))
+      exact itype_gen m h hirq hpc .XORI h1 (by dec_itype_tac h1 h2) sem_XORI rfl _ (gen_XORI.eq _ _ _ m (start m) _ _)
     | ori rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact itype_gen m h hirq hpc .ORI h1 (by dec_itype_tac h1 h2) sem_ORI rfl _ (gen_ORI.eq _ _ _ m (start m))
+      exact itype_gen m h hirq hpc .ORI h1 (by dec_itype_tac h1 h2) sem_ORI rfl _ (gen_ORI.eq _ _ _ m (start m) _ _)
     | andi rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
-      exact itype_gen m h hirq hpc .ANDI h1 (by dec_itype_tac h1 h2) sem_ANDI rfl _ (gen_ANDI.eq _ _ _ m (start m))
+      exact itype_gen m h hirq hpc .ANDI h1 (by dec_itype_tac h1 h2) sem_ANDI rfl _ (gen_ANDI.eq _ _ _ m (start m) _ _)
     | slli rd a sh =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
       exact shift_gen m h hirq hpc .SLLI h1 (by
           rw [← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f3_lit _ _ h2, hi6_zero _ h3, b25_zero _ h3]; rfl)
-        sem_SLLI rfl _ (gen_SLLI.eq _ _ _ m (start m))
+        sem_SLLI rfl _ (gen_SLLI.eq _ _ _ m (start m) _ _)
     | srli rd a sh =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
       exact shift_gen m h hirq hpc .SRLI h1 (by
           rw [← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f3_lit _ _ h2, hi6_zero _ h3, b25_zero _ h3]; rfl)
-        sem_SRLI rfl _ (gen_SRLI.eq _ _ _ m (start m))
+        sem_SRLI rfl _ (gen_SRLI.eq _ _ _ m (start m) _ _)
     | srai rd a sh =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
       exact shift_gen m h hirq hpc .SRAI h1 (by
           rw [← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f3_lit _ _ h2, hi6_srai _ h3, b25_srai _ h3]; rfl)
-        sem_SRAI rfl _ (gen_SRAI.eq _ _ _ m (start m))
+        sem_SRAI rfl _ (gen_SRAI.eq _ _ _ m (start m) _ _)
     | add rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .ADD h1 (by dec_rtype_tac h1 h2 h3) sem_ADD rfl _ (gen_ADD.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .ADD h1 (by dec_rtype_tac h1 h2 h3) sem_ADD rfl _ (gen_ADD.eq _ _ _ m (start m) _ _)
     | sub rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .SUB h1 (by dec_rtype_tac h1 h2 h3) sem_SUB rfl _ (gen_SUB.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .SUB h1 (by dec_rtype_tac h1 h2 h3) sem_SUB rfl _ (gen_SUB.eq _ _ _ m (start m) _ _)
     | sll rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .SLL h1 (by dec_rtype_tac h1 h2 h3) sem_SLL rfl _ (gen_SLL.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .SLL h1 (by dec_rtype_tac h1 h2 h3) sem_SLL rfl _ (gen_SLL.eq _ _ _ m (start m) _ _)
     | slt rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .SLT h1 (by dec_rtype_tac h1 h2 h3) sem_SLT rfl _ (gen_SLT.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .SLT h1 (by dec_rtype_tac h1 h2 h3) sem_SLT rfl _ (gen_SLT.eq _ _ _ m (start m) _ _)
     | sltu rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .SLTU h1 (by dec_rtype_tac h1 h2 h3) sem_SLTU rfl _ (gen_SLTU.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .SLTU h1 (by dec_rtype_tac h1 h2 h3) sem_SLTU rfl _ (gen_SLTU.eq _ _ _ m (start m) _ _)
     | xor rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .XOR h1 (by dec_rtype_tac h1 h2 h3) sem_XOR rfl _ (gen_XOR.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .XOR h1 (by dec_rtype_tac h1 h2 h3) sem_XOR rfl _ (gen_XOR.eq _ _ _ m (start m) _ _)
     | srl rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .SRL h1 (by dec_rtype_tac h1 h2 h3) sem_SRL rfl _ (gen_SRL.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .SRL h1 (by dec_rtype_tac h1 h2 h3) sem_SRL rfl _ (gen_SRL.eq _ _ _ m (start m) _ _)
     | sra rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .SRA h1 (by dec_rtype_tac h1 h2 h3) sem_SRA rfl _ (gen_SRA.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .SRA h1 (by dec_rtype_tac h1 h2 h3) sem_SRA rfl _ (gen_SRA.eq _ _ _ m (start m) _ _)
     | or rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .OR h1 (by dec_rtype_tac h1 h2 h3) sem_OR rfl _ (gen_OR.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .OR h1 (by dec_rtype_tac h1 h2 h3) sem_OR rfl _ (gen_OR.eq _ _ _ m (start m) _ _)
     | and rd a b =>
       obtain ⟨h1, h2, h3, rfl, rfl, rfl⟩ := hspec
-      exact rtype_gen m h hirq hpc .AND h1 (by dec_rtype_tac h1 h2 h3) sem_AND rfl _ (gen_AND.eq _ _ _ m (start m))
+      exact rtype_gen m h hirq hpc .AND h1 (by dec_rtype_tac h1 h2 h3) sem_AND rfl _ (gen_AND.eq _ _ _ m (start m) _ _)
     | mul rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact mul_gen m h hirq hpc ⟨false, true, true⟩ h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_MUL rfl _ (gen_MUL.eq _ _ _ m (start m))
+        sem_MUL rfl _ (gen_MUL.eq _ _ _ m (start m) _ _)
     | mulh rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact mul_gen m h hirq hpc ⟨true, true, true⟩ h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_MULH rfl _ (gen_MULH.eq _ _ _ m (start m))
+        sem_MULH rfl _ (gen_MULH.eq _ _ _ m (start m) _ _)
     | mulhsu rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact mul_gen m h hirq hpc ⟨true, true, false⟩ h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_MULHSU rfl _ (gen_MULHSU.eq _ _ _ m (start m))
+        sem_MULHSU rfl _ (gen_MULHSU.eq _ _ _ m (start m) _ _)
     | mulhu rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact mul_gen m h hirq hpc ⟨true, false, false⟩ h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_MULHU rfl _ (gen_MULHU.eq _ _ _ m (start m))
+        sem_MULHU rfl _ (gen_MULHU.eq _ _ _ m (start m) _ _)
     | div rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact div_gen m h hirq hpc false h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_DIV rfl _ (gen_DIV.eq _ _ _ m (start m))
+        sem_DIV rfl _ (gen_DIV.eq _ _ _ m (start m) _ _)
     | divu rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact div_gen m h hirq hpc true h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_DIVU rfl _ (gen_DIVU.eq _ _ _ m (start m))
+        sem_DIVU rfl _ (gen_DIVU.eq _ _ _ m (start m) _ _)
     | rem rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact rem_gen m h hirq hpc false h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_REM rfl _ (gen_REM.eq _ _ _ m (start m))
+        sem_REM rfl _ (gen_REM.eq _ _ _ m (start m) _ _)
     | remu rd a b =>
       obtain ⟨h1, h2, hm, h3, rfl, rfl, rfl⟩ := hspec
       exact rem_gen m h hirq hpc true h1 (by
           rw [← rs2_eq, ← rs1_eq, ← rd_eq]; unfold ext_decode
           simp only [op_lit _ _ h1, f7_lit _ _ h2, f3_lit _ _ h3, m_enabled m hm, zmmul_enabled m hm]; rfl)
-        sem_REMU rfl _ (gen_REMU.eq _ _ _ m (start m))
-    | fence => exact fence_gen m h hirq hpc hspec sem_FENCE rfl _ (gen_FENCE.eq _ _ m (start m))
+        sem_REMU rfl _ (gen_REMU.eq _ _ _ m (start m) _ _)
+    | fence => exact fence_gen m h hirq hpc hspec sem_FENCE rfl _ (gen_FENCE.eq _ _ m (start m) _ _)
   · exact slowF_spec m h
 
 /-! ## The step on the record, and the loops -/
-
-theorem genFin_stop {r : Option (Outcome ExceptionType 32 × CS)} {pc : UInt32} {x : Array UInt32} {pages : Pages}
-    {minstret mcycle mtime : UInt64} {mip : UInt32} {minc cnt : Bool} {k : K}
-    {pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k'}
-    (h : genFin r pc x pages minstret mcycle mtime mip minc cnt k = .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
-    (⟨pc', x', pages', minstret', mcycle', mtime', mip', minc', cnt', k'⟩ : M) = ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ := by
-  unfold genFin at h
-  split at h
-  · exact absurd h fin_ne_stop
-  · exact slowF_stop h
 
 /-- A step of `gen` that stops leaves the state as it was (for every state). -/
 theorem genStepF_stop (m : M) (pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k')
@@ -471,7 +503,18 @@ theorem genStepF_stop (m : M) (pc' x' pages' minstret' mcycle' mtime' mip' minc'
   dsimp only at h
   split at h
   · generalize fastDecode (rd32 m.pages m.pc) (m.k.misa &&& 0x1000 != 0) = d at h
-    cases d <;> first | exact genFin_stop h | exact slowF_stop h
+    -- an arm: the generated function is the compiler's code (`gen_NAME.eq`), which stops only on the
+    -- slow path
+    cases d <;> first
+      | exact slowF_stop h
+      | (simp only [
+      gen_LUI.eq, gen_AUIPC.eq, gen_JAL.eq, gen_JALR.eq, gen_BEQ.eq, gen_BNE.eq, gen_BLT.eq, gen_BGE.eq,
+      gen_BLTU.eq, gen_BGEU.eq, gen_LB.eq, gen_LH.eq, gen_LW.eq, gen_LBU.eq, gen_LHU.eq, gen_SB.eq,
+      gen_SH.eq, gen_SW.eq, gen_ADDI.eq, gen_SLTI.eq, gen_SLTIU.eq, gen_XORI.eq, gen_ORI.eq, gen_ANDI.eq,
+      gen_SLLI.eq, gen_SRLI.eq, gen_SRAI.eq, gen_ADD.eq, gen_SUB.eq, gen_SLL.eq, gen_SLT.eq, gen_SLTU.eq,
+      gen_XOR.eq, gen_SRL.eq, gen_SRA.eq, gen_OR.eq, gen_AND.eq, gen_FENCE.eq, gen_MUL.eq, gen_MULH.eq,
+      gen_MULHSU.eq, gen_MULHU.eq, gen_DIV.eq, gen_DIVU.eq, gen_REM.eq, gen_REMU.eq] at h
+         exact armK_stop h)
   · exact slowF_stop h
 
 /-- One step of `gen` is one step of `Arch`'s driver on the view, and keeps the invariant. -/

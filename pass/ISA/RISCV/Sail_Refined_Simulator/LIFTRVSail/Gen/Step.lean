@@ -9,10 +9,13 @@ The engine `gen` runs `Fast`'s state (`Fast.M`) with a step made of:
   on the decoder's fields (the U-type immediate, the immediate shift amount and FENCE's fields are taken
   from the word by a shift: the functions read a field's low bits), from `start m` (the next pc at
   pc + 4);
-- `genFin`: when the function retires, `Fast`'s end of a step (`fin`: Sail's `minstret` update and the
-  clock) at the function's next pc, registers and pages; on anything else (a trap, including the term's
-  own misaligned-jump and alignment traps, or a load or store that is not a plain RAM access) and on
-  every word the decoder does not know, `Fast`'s slow path (`slowF`: `Arch`'s own step on the view).
+- the functions are in continuation style; each arm passes `retK done slow`: when the function retires,
+  `Fast`'s end of a step (`fin`: Sail's `minstret` update and the clock) at the function's next pc,
+  registers and pages; on anything else (a trap, including the term's own misaligned-jump and alignment
+  traps, or a load or store that is not a plain RAM access) and on every word the decoder does not know,
+  `Fast`'s slow path (`slowF`: `Arch`'s own step on the view). So a branch ends in `done` with the next
+  pc, as `fast`'s step does, and no state record is built (`genFin` is the same end in direct style,
+  the form the proofs use).
 
 Nothing here is hand-written instruction semantics: the semantics come from the terms through the
 compiler. `genLoop` and `genLoopStats` are `Fast.loop` and `Fast.loopStats` with this step. The proof
@@ -32,17 +35,24 @@ function's next pc, registers and pages; on anything else, the slow path. -/
   | some (.retire, s') => fin s'.npc s'.x s'.pages minstret mcycle mtime mip cnt k
   | _ => slowF pc x pages minstret mcycle mtime mip minc cnt k
 
-set_option hygiene false in
-/-- An arm of `genStepF`: `genFin` of the generated function `f` from `start`, written out in each arm
-(not shared between the arms through a local function holding the registers and pages, which would make
-every register write and store copy them), with the end of a retired step through `done`, which holds
-no array and is shared. -/
-local macro "arm " f:term : term =>
-  `(match ($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ ⟨pc + 4, x, pages⟩) with
-    | some (.retire, s') => done s'.npc s'.x s'.pages
-    | _ => slowF pc x pages minstret mcycle mtime mip minc cnt k)
+/-- The continuation an arm passes to a generated function (`genFin` in continuation style): on
+`retire`, the end of a retired step `done` at the function's next pc, registers and pages; on anything
+else, the slow path. Inlined at each of the function's exits, so the state a branch leaves is passed to
+`done` as its fields, never built. -/
+@[inline] def retK (done : UInt32 → Array UInt32 → Pages → R) (slow : Unit → R) :
+    Outcome Arch.ExceptionType 32 → CS → R
+  | .retire, s' => done s'.npc s'.x s'.pages
+  | _, _ => slow ()
 
--- `done` is used through the `arm` macro, which the unused-variables linter does not see
+set_option hygiene false in
+/-- An arm of `genStepF`: the generated function `f` from `start`, in continuation style (`retK`, and
+the slow path where an access declines), written out in each arm (not shared between the arms through
+a local function holding the registers and pages, which would make every register write and store copy
+them); the end of a retired step (`done`) and the slow path (`slow`) hold no array and are shared. -/
+local macro "arm " f:term : term =>
+  `($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ ⟨pc + 4, x, pages⟩ (retK done slow) slow)
+
+-- `done` and `slow` are used through the `arm` macro, which the unused-variables linter does not see
 set_option linter.unusedVariables false in
 /-- One step of `gen` on the state's fields. -/
 @[inline] def genStepF (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
@@ -52,6 +62,8 @@ set_option linter.unusedVariables false in
     -- the end of a step that retired, shared by the arms; it holds no array
     let done (npc : UInt32) (x' : Array UInt32) (pages' : Pages) : R :=
       fin npc x' pages' minstret mcycle mtime mip cnt k
+    -- the slow path from the state before the step, shared by the arms
+    let slow (_ : Unit) : R := slowF pc x pages minstret mcycle mtime mip minc cnt k
     match fastDecode w (k.misa &&& 0x1000 != 0) with
     | .lui rd _ => arm (gen_LUI (w >>> 12) rd)
     | .auipc rd _ => arm (gen_AUIPC (w >>> 12) rd)

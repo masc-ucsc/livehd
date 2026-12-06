@@ -225,25 +225,40 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   state, proved against `Arch`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/IfaceSound.lean`
   (`fastIface_sound`, `compileRun_arch`).
 - **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F unfolding <helpers> for <terms>`
-  partially evaluates `compileRun F sem_NAME (REnv.cons f0 …) c s` at elaboration time, unfolding only
+  partially evaluates `compileRunK F ρ sem_NAME (REnv.cons f0 …) c s k kf` (the compiler's code in
+  continuation style, `compileK`: each branch ends in `k o s'` or `kf ()`; `compileRunK_eq`: it is the
+  direct code with its continuations) at elaboration time, unfolding only
   the compiler's functions, `F` and the named helpers, deciding the width tests (literals in a closed
   term) and the target's dispatch on the access size, and folding closed `UInt32` values. It emits
   `gen_NAME`, `@[inline]`, straight-line code, and `gen_NAME.eq`, proved by `rfl` in the kernel, so
   the specializer is not trusted. It refuses a term that does not compile and a result that still
   calls the compiler. RISC-V: the 46 RV32I and M kinds, about 1 s for all
   (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/Funs.lean`); `gen_ADDI` is
-  `some (.retire, { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + sext32 12 f0), pages := s.pages })`.
+  `k .retire { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + sext32 12 f0), pages := s.pages }`.
   The functions are irreducible to the elaborator (proofs use `gen_NAME.eq`).
 - **The engine `gen`** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/{Step,Sound}.lean`,
   `Engine.lean`, `EngineSound.lean`): `Fast`'s guards, fetch and decoder, then the generated function of
   the decoded kind on the decoder's fields; on `retire`, `Fast`'s end of step; on anything else (a trap,
   a load or store that is not a plain RAM access) and on every word `Fast`'s decoder does not take,
-  `Fast`'s slow path. `genEngine_sound`: it has the engine contract, with every arm proved by one lemma
-  (`genFin_spec`: the compiler's theorem, `semOf.sound` and M2.3's `fast_retire`) and the decoder's
+  `Fast`'s slow path. Each arm passes the generated function its continuations (`retK done slow`: the
+  end of a retired step at the function's next pc, registers and pages, else the slow path), so a
+  branch ends in the end of a step with the next pc, as `fast`'s does, and no state record is built.
+  `genEngine_sound`: it has the engine contract, with every arm proved by one lemma (`genK_spec`, from
+  `genFin_spec`: the compiler's theorem, `semOf.sound` and M2.3's `fast_retire`) and the decoder's
   facts; no instruction is proved by hand. It is in `engines` beside `fast` and `arch`; the default
   stays `fast`. The plan's `Fast = Arch from the compiler theorem` is this engine's contract: M2.3's
   per-instruction modules are not used for its instruction semantics (only its decoder facts, the slow
   path and the end of step).
+- **Speed fixes.** A per-kind benchmark (10 copies of one instruction in a loop, both engines in one
+  binary, ABBA order, medians of 10, pinned to one CPU; a development machine under load from other
+  builds, so indicative only) put `gen` at 0.45 of `fast` on a branch not taken, 0.63 taken, 0.75 to
+  0.88 on the rest. The generated C showed why: every branch arm built the state record before its
+  compare (the direct code returns `some (outcome, state)` from both sides of a `Stmt.ite`, and the
+  record is built where they join). Fix 1, continuation style (`compileK`, `compileRunK_eq`, the arms'
+  `retK`): no state record in `genStepF` (two allocations per step, the step's result, as in `fast`);
+  measured `gen`/`fast`: branch not taken 1.05, taken 0.97, jal 0.95, add 0.96, addi 1.04, lui 0.90,
+  auipc 0.92, loads and stores 0.98 to 1.04, mul 0.93; divu fell from 0.85 to 0.78 (the C of its arm
+  has the same shape as before; not explained). The server's timing decides.
 - **What G1 taught for G3:**
   - expressions read the state before the instruction, and RISC-V writes one register at the end,
     so compiled code can read registers into locals first;
