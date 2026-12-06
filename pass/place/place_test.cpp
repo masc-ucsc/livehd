@@ -2984,6 +2984,26 @@ TEST(Placement, TechnologyClockPinsAreExcludedOnlyFromPlacementCost) {
   qor.Parse(automatic.qor.c_str());
   EXPECT_EQ(qor["hpwl_um"].GetDouble(), 0);
   EXPECT_EQ(automatic.floorplan.nets, reset.floorplan.nets);
+  // PCRS will build its tree from these physical locations. The synthesized
+  // inverter belongs with its load, while the incoming clock port stays masked.
+  y.attr(attrs::signal_roles).set(attrs::signal_clock);
+  for (bool keep : {false, true}) {
+    auto mapped = options;
+    mapped.clock_tree = true;
+    mapped.clock_tree_nets = keep;
+    mapped.retain_preroute_design = true;
+    mapped.output_dir = (root / (keep ? "clock_leaf" : "masked_clock_leaf")).string();
+    hhds::GraphLibrary mapped_flat;
+    const auto placed = place(*graph, mapped_flat, mapped);
+    ASSERT_TRUE(placed.preroute_design);
+    const auto& snapshot = *placed.preroute_design;
+    const auto& design = snapshot.design;
+    ASSERT_EQ(design.net_mask.size(), 2u);
+    for (size_t net = 0; net < design.net_mask.size(); ++net) {
+      const auto& driver = snapshot.pin_labels.at(design.flat_net2pin.at(design.flat_net2pin_start.at(net)));
+      EXPECT_EQ(bool(design.net_mask[net]), keep && driver == "cell:Y") << driver;
+    }
+  }
 }
 TEST(Placement, TimingCheckpointsCarryConnectivityForAutomaticResetCuts) {
   for (unsigned mode = 0; mode < 8; ++mode) {

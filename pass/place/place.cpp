@@ -581,6 +581,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   // Always part of the identity: the slack-relative weights replaced the rank weights as the default.
   if (o.clock_tree) {
+    if (o.clock_tree_nets) {
+      h = hash_text("mapped-clock-leaf-edges-v1", h);
+    }
     h = hash_text(std::format("pcrs-clock-tree-v12:{}:{}:{}:{}:{}", o.clock_leaf_drive_steps, o.clock_skew_rounds, o.clock_skew_period_fraction,
                               o.clock_skew_hold_margin_ps.value_or(-1.), o.clock_hold_area_um2),
                   h);
@@ -1430,6 +1433,7 @@ struct View {
   bool wished_rows = false;  // route handoff: a position outside the rows is brought to the nearest row
   bool native_orientations = false;
   bool clock_tree_nets = false;  // options.clock_tree_nets
+  unsigned mapped_clock_leaf_fanout = 0;
   bool align_macros = false;
   bool global_macro_alignment = false;
   bool centroids = false;
@@ -2595,9 +2599,23 @@ void make_arrays(View& v, const ph::Technology& tech) {
       const auto it = v.cell.find(e.instance);
       return it != v.cell.end() && v.cells[it->second].node.attr(attrs::pcrs_clock_buffer).has();
     };
-    const bool tree = is_tree_buffer(driver.instance) || clock_buffer(driver)
+    // Synthesis can already have buffered a local clock branch. PCRS builds its
+    // tree from these locations. With both clock pins masked, density alone
+    // places the source and PCRS can plan hundreds of microns of needless wire.
+    const auto net_id = v.drivers.size() - 1;
+    const auto mapped_clock_leaf = [&] {
+      if (!v.mapped_clock_leaf_fanout || sinks.size() > v.mapped_clock_leaf_fanout || !v.ignored.clock_nets[net_id] || driver.instance == "PIN"
+          || v.undirected_edges.contains(driver)) {
+        return false;
+      }
+      const auto& master = v.cells[v.cell.at(driver.instance)].macro;
+      const auto links = v.prects.links.find(master);
+      return links != v.prects.links.end() && !v.prects.clocks.contains(master)
+             && std::ranges::any_of(links->second, [&](const auto& link) { return link.second == driver.pin.view(); });
+    };
+    const bool tree = mapped_clock_leaf() || is_tree_buffer(driver.instance) || clock_buffer(driver)
                       || std::any_of(sinks.begin(), sinks.end(), [&](const auto& s) { return is_tree_buffer(s.instance) || clock_buffer(s); });
-    d.net_mask.push_back((tree || !v.ignored.ignored[v.drivers.size() - 1]) && !sinks.empty());
+    d.net_mask.push_back((tree || !v.ignored.ignored[net_id]) && !sinks.empty());
     rc_layout_hash = hash_util::combine64(rc_layout_hash, v.pins.size());
   }
   if (v.pins.size() > std::numeric_limits<Rc_pin_id>::max()) {
@@ -9258,6 +9276,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   }
   v.cohesion_pull = options.cohesion;
   v.clock_tree_nets = options.clock_tree_nets;
+  v.mapped_clock_leaf_fanout = options.clock_tree && options.clock_tree_nets ? options.clock_leaf_fanout : 0;
   weight_roles.reset_is_data = pcrs_active(options);
   v.prects = weight_roles;
   v.native_orientations = macro_active;

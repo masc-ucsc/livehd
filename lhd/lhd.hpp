@@ -1296,8 +1296,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the leaf limit drives up to 24 leaves spread over the die on one net (ASAP7 liteeth: 617 um, 255 to 372 ps slew at "
      "the leaf inputs)"},
     {"place.pcrs.tree_nets", "true", Synth_set_option::Kind::boolean,
-     "the nets of an installed native clock tree keep their placement edges in the global placement rounds after the "
-     "tree is built, so its buffers stay with their loads (false: they move with the density alone)"},
+     "keep placement edges on synthesized buffer and inverter clock branches up to place.pcrs.leaf_fanout, and on the "
+     "installed native clock tree, so clock buffers stay with their loads"},
     {"place.pcrs.enable_with_gate", "true", Synth_set_option::Kind::boolean,
      "clock balancing treats the enable latch or opposite-edge enable flop of a discrete clock gate as arriving with the "
      "gate's own clock pin (its gating check), so its arm is not padded up to the flops below the gate"},
