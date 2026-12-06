@@ -55,6 +55,20 @@ struct Fixture {
   }
 };
 }  // namespace
+TEST(SignalVia, ChecksWidthMapInStackOrderForSwappedLandings) {
+  Fixture f;
+  f.tech.width_via_rules["V2"].push_back({
+      {.018, .018},
+      {.018, .018},
+      "other",
+      false,
+      false
+  });
+  EXPECT_EQ(f.check().reason, "metal width via map");
+  std::swap(f.landings[0], f.landings[1]);
+  f.tech.width_via_rules["V2"].front().via = "VIA23";
+  EXPECT_TRUE(f.check().legal) << f.check().reason;
+}
 TEST(SignalVia, RequiresLegalCompleteLandings) {
   Fixture f;
   ASSERT_TRUE(f.check().legal) << f.check().reason;
@@ -267,7 +281,12 @@ TEST(SignalVia, RectangularCutClassSpacingAndEnclosureAreEnforced) {
   EXPECT_EQ(f.intrinsic().check.reason, "signal cut enclosure");
   EXPECT_FALSE(f.check().legal);
   cut.properties["LEF58_ENCLOSURE"].clear();
+  cut.properties.erase("LEF58_ENCLOSURE");
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect 0.01 - ;"};
+  EXPECT_TRUE(f.check().legal);
+  cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect 0.035 - ;"};
+  EXPECT_FALSE(f.check().legal);
+  cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect 0.035 ;"};
   EXPECT_FALSE(f.check().legal);
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect - - ;"};
   cut.properties["LEF58_CUTCLASS"]     = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 4 ;"};

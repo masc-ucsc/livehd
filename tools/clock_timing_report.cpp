@@ -73,8 +73,8 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("--clock-layers requires --wire-rc");
     }
     inputs.sdc_text = read(sdc);
-    auto       fp   = livehd::physical::read_def_snapshot(def);
     const auto tech = livehd::physical::read_lef(lefs);
+    auto       fp   = livehd::physical::read_def_snapshot(def, &tech);
     // Physical-only spacers, well taps and endcaps carry only supplies. Their absence from Liberty
     // is expected in a routed DEF; keep every component with a signal pin.
     std::erase_if(fp.components, [&](const auto& cell) {

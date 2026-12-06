@@ -11,6 +11,7 @@
 #include <stdexcept>
 
 #include "gtest/gtest.h"
+#include "inou/lefdef/cell_edge_rules.hpp"
 #include "satlegalize.hpp"
 
 namespace livehd::placement {
@@ -96,6 +97,27 @@ struct Fixture {
 };
 }  // namespace
 
+TEST(TerminalLegalize, KeepsTypedCellEdgesApartAndAccountsForMirroring) {
+  Fixture f(10, 1);
+  f.options.bins_x = f.options.bins_y = 1;
+  f.options.padding_sites = f.options.critical_padding_sites = 0;
+  f.tech.library_rules["LEF58_CELLEDGESPACINGTABLE"]         = {"CELLEDGESPACINGTABLE EDGETYPE 1 2 0.5 ;"};
+  f.tech.macros["other"]                                     = f.tech.macros["cell"];
+  f.tech.macros["cell"].properties.push_back({"LEF58_EDGETYPE", "EDGETYPE RIGHT 1 HALFROW 1 ;", 'S'});
+  f.tech.macros["other"].properties.push_back({"LEF58_EDGETYPE", "EDGETYPE LEFT 2 CELLROW 1 ;", 'S'});
+  const auto fixed = f.cell(0, 0), movable = f.cell(1, 0, "other");
+  auto&      a   = f.fp.components[fixed];
+  auto&      b   = f.fp.components[movable];
+  a.place.status = physical::Status::FIXED;
+  const physical::Cell_edge_rules rules(f.tech, f.fp.dbu);
+  EXPECT_THROW(rules.check(f.fp), std::runtime_error);
+  b.place.orientation = physical::Orientation::FN;
+  EXPECT_NO_THROW(rules.check(f.fp));
+  b.place.orientation = physical::Orientation::N;
+  ASSERT_NO_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options));
+  EXPECT_EQ(f.fp.components[movable].place.x, 200);
+  EXPECT_NO_THROW(rules.check(f.fp));
+}
 TEST(TerminalLegalize, MovesOffAnImplantSpacingViolation) {
   Fixture f(10, 1);
   f.options.bins_x = f.options.bins_y = 1;

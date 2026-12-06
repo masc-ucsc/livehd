@@ -58,6 +58,7 @@ Technology asap7_like() {
     t.vias[name] = v;
     auto& c      = t.cut_layers[cut];
     if (table) {
+      c.properties["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH " + std::to_string(2 * cx) + " LENGTH " + std::to_string(2 * cy) + " ;"};
       c.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT " + std::to_string(spacing) + " CUTCLASS Vx Vx - - ;"};
     } else {
       c.spacing = {spacing};
@@ -110,6 +111,35 @@ TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
     EXPECT_EQ(c.space, cuts[k][2]) << c.via;
   }
   EXPECT_EQ(stack.cuts[0].lower_pad, (livehd::physical::Rect{-9, -11, 9, 11}));  // the landing on the M1 pin
+}
+
+TEST(RouteTech, WrongDirectionSpacingSeparatesWireEndsUnlessTheyAreEndOfLineEdges) {
+  auto  tech  = asap7_like();
+  auto& rules = tech.layers.at("M2").rules;
+  rules.spacing.push_back({.05, {}, {}, livehd::physical::Wrong_direction_spacing{}});
+  const auto e2e = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }).layers.at(0).e2e; };
+  // Wire ends are wrong-direction edges: they keep the wrong-direction spacing along the track.
+  EXPECT_EQ(e2e(), 50);
+  // NONEOL exempts the 18 nm ends of default wires; the end-to-end rule of the layer remains.
+  rules.spacing.back().wrong_direction->non_eol_width = .03;
+  EXPECT_EQ(e2e(), 31);
+}
+
+TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
+  auto tech                            = asap7_like();
+  tech.vias["VIA23_MAP"]               = tech.vias.at("VIA23");
+  tech.vias.at("VIA23_MAP").is_default = false;
+  tech.width_via_rules["V2"].push_back({
+      {.018,  .05},
+      {.017, .018},
+      "VIA23_MAP",
+      false,
+      false
+  });
+  const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
+  EXPECT_EQ(stack.cuts.at(1).via, "VIA23_MAP");
+  tech.vias.erase("VIA23_MAP");
+  EXPECT_THROW(derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }), std::runtime_error);
 }
 
 // The trimmed Sky130 LEF does not detect the profile (no tap cell): the stack is the LEF's, pins on li1, wires on met1 to met5.

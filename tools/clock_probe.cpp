@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
     const auto&       tech = options.technology();
     placement::Result result;
     auto&             fp = result.floorplan;
-    fp                   = physical::read_def_snapshot(def);
+    fp                   = physical::read_def_snapshot(def, &tech.lef);
     if (run_legroute) {
       placement::Legroute_options plan;
       plan.global_rounds = 0;

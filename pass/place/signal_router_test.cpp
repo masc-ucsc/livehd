@@ -516,13 +516,20 @@ TEST(SignalRouter, AlignedLiftPreservesCentersAndUsesOnlyOneUpperTrunk) {
   EXPECT_FALSE(router.propose_aligned_layer(f.net, *base.geometry, "M4", f.limits).geometry);
 }
 
-TEST(SignalRouter, M2EndpointViasFailClosedForUnsupportedPinAccessRules) {
+TEST(SignalRouter, M2EndpointViasRespectCutTablesAndRejectUnsupportedRules) {
   Fixture f(2, 54);
   auto    occupancy = routing_occupancy(f.tech, f.fp, 64);
   ASSERT_TRUE(Signal_router(f.tech, f.fp, occupancy, f.profile()).propose_span(f.net, f.limits).geometry);
   auto& cut                            = f.tech.cut_layers.at("V1");
   cut.properties["LEF58_CUTCLASS"]     = {"CUTCLASS square WIDTH 0.018 ;"};
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.072 CUTCLASS square square - - ;"};
+  const auto blocked                   = Signal_router(f.tech, f.fp, occupancy, f.profile()).propose_span(f.net, f.limits);
+  EXPECT_FALSE(blocked.geometry);
+  EXPECT_EQ(blocked.reason, "M2 span blocked");
+  EXPECT_GT(blocked.access_examined, 0);
+  cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.018 CUTCLASS square square - - ;"};
+  EXPECT_TRUE(Signal_router(f.tech, f.fp, occupancy, f.profile()).propose_span(f.net, f.limits).geometry);
+  cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE INVALID ;"};
   const auto rejected                  = Signal_router(f.tech, f.fp, occupancy, f.profile()).propose_span(f.net, f.limits);
   EXPECT_FALSE(rejected.geometry);
   EXPECT_EQ(rejected.reason, "pin has no legal access");

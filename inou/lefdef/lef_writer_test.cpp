@@ -22,16 +22,29 @@ void expect_same_macro(const Macro& a, const Macro& b) {
   EXPECT_EQ(a.origin_x, b.origin_x);
   EXPECT_EQ(a.origin_y, b.origin_y);
   EXPECT_EQ(a.site, b.site);
+  EXPECT_EQ(a.fixed_mask, b.fixed_mask);
   EXPECT_EQ(a.klass, b.klass);
   EXPECT_EQ(a.symmetry_x, b.symmetry_x);
   EXPECT_EQ(a.symmetry_y, b.symmetry_y);
+  EXPECT_EQ(a.symmetry_r90, b.symmetry_r90);
+  EXPECT_EQ(a.properties, b.properties);
   ASSERT_EQ(a.pins.size(), b.pins.size());
   for (const auto& [name, pin] : a.pins) {
     SCOPED_TRACE(name);
     ASSERT_TRUE(b.pins.contains(name));
     EXPECT_EQ(pin.direction, b.pins.at(name).direction);
+    EXPECT_EQ(pin.tristate, b.pins.at(name).tristate);
     EXPECT_EQ(pin.use, b.pins.at(name).use);
-    EXPECT_EQ(pin.shapes, b.pins.at(name).shapes);
+    const auto& back = b.pins.at(name);
+    EXPECT_EQ(pin.shapes, back.shapes);
+    EXPECT_EQ(pin.antenna, back.antenna);
+    EXPECT_EQ(pin.shape, back.shape);
+    EXPECT_EQ(pin.must_join_all_ports, back.must_join_all_ports);
+    ASSERT_EQ(pin.port_count(), back.port_count());
+    for (size_t i = 0; i < pin.port_count(); ++i) {
+      EXPECT_TRUE(std::ranges::equal(pin.port_shapes(i), back.port_shapes(i)));
+      EXPECT_EQ(pin.ports.empty() ? "" : pin.ports[i].klass, back.ports.at(i).klass);
+    }
   }
   EXPECT_EQ(a.obstructions, b.obstructions);
   EXPECT_EQ(a.blocked_layers, b.blocked_layers);
@@ -45,10 +58,31 @@ Macro block() {
   m.origin_x     = -0.005;
   m.origin_y     = 0.01;
   m.symmetry_x   = true;
+  m.fixed_mask   = true;
   m.pins["d[0]"] = {
-      "OUTPUT TRISTATE",
+      "OUTPUT",
       "SIGNAL",
       {{"met2", {0.1, 0.2, 0.24, 1.0}}, {"met1", {-0.05, 0.3, 0.2, 0.44}}}
+  };
+  m.pins["VSS"]           = {"INOUT", "GROUND", {}};
+  m.pins["zero_area"]     = {"INPUT", "SIGNAL", {{"met1", {0.1, 0.2, 0.1, 0.25}}}};
+  m.symmetry_r90          = true;
+  auto& pin               = m.pins.at("d[0]");
+  pin.must_join_all_ports = true;
+  pin.tristate            = true;
+  // The parser unescapes quoted strings, so quotes and backslashes must be written escaped.
+  m.properties.push_back({"LHD_NOTE", R"(a\b "quoted" c:\)", 'S'});
+  pin.ports = {
+      {0, "CORE"},
+      {1, "BUMP"}
+  };
+  pin.shape       = "ABUTMENT";
+  pin.antenna[""] = {
+      {"ANTENNADIFFAREA", "", 0.000003}
+  };
+  pin.antenna["OXIDE2"] = {
+      { "ANTENNAGATEAREA", "met1", 0.00123456},
+      {"ANTENNAMAXCUTCAR",  "via",       1.23}
   };
   m.obstructions = {
       {"met1", {0.5, 0.5, 2.0, 1.0}, {Obstruction_rule::spacing, 0}},
@@ -136,8 +170,7 @@ TEST(LefWriter, RefusesGeometryItCannotWriteExactly) {
                  std::invalid_argument);
   };
   refused([](Macro& m) { m.pins["d[0]"].shapes.front().rect.xh = 0.2405; });
-  refused([](Macro& m) { m.pins["d[0]"].shapes.front().rect.xh = 0.1; });
-  refused([](Macro& m) { m.pins["empty"] = {"INPUT", "SIGNAL", {}}; });
+  refused([](Macro& m) { m.pins["d[0]"].shapes.front().rect.xh = 0.09; });
   refused([](Macro& m) { m.conservative_obstructions.insert("met1"); });
   refused([](Macro& m) { m.blocked_layers.insert("met3"); });
   refused([](Macro& m) { m.pins["two words"] = m.pins["d[0]"]; });

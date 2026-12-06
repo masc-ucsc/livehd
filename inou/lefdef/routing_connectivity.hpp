@@ -17,6 +17,7 @@ class Route_components {
 public:
   explicit Route_components(const Floorplan&);
   bool matches(const Floorplan&) const;
+  bool needs_route(const Technology&, const Net&) const;
   auto find(const std::string& name) const { return cells_.find(name); }
   auto end() const { return cells_.end(); }
 };
@@ -28,7 +29,7 @@ struct Route_connectivity {
 // Checks rectangular routed metal and explicit via cuts against every cell pin
 // and placed die terminal in a net. Same-layer edge contact connects, point contact does not; a cut
 // connects only the metal landings of its own via with positive-area overlap.
-// Multiple shapes of one pin are electrically equivalent. Missing/unplaced IO,
+// Shapes within one port are equivalent. MUSTJOINALLPORTS requires external connectivity between ports. Missing/unplaced IO,
 // polygon pins and malformed geometry fail closed. This is not a DRC check.
 Route_connectivity check_route_connectivity(const Technology&, const Floorplan&, const Net&, const Route_components* = nullptr,
                                             const Route_width_rules* trial_rules = nullptr);

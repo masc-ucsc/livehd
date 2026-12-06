@@ -168,6 +168,15 @@ Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const S
       return intrinsic.check;
     }
     const auto& cut = shapes[intrinsic.cut_index];
+    if (tech.width_via_rules.contains(cut.layer)) {
+      const auto width = [&](const Shape& s) { return std::min(s.rect.xh - s.rect.xl, s.rect.yh - s.rect.yl) / fp.dbu; };
+      const bool ordered
+          = std::ranges::find(tech.routing_layers, landings[0].layer) < std::ranges::find(tech.routing_layers, landings[1].layer);
+      if (!mapped_via(tech, cut.layer, width(landings[ordered ? 0 : 1]), width(landings[ordered ? 1 : 0]), false, via.name)
+               .value_or(true)) {
+        return fail("metal width via map");
+      }
+    }
     // Same-net cuts still need spacing. A trial cannot reuse an existing cut
     // implicitly; shared via reuse is an explicit routing-graph operation.
     const auto  cut_reach = std::max(intrinsic.cut_spacing, rules.obstruction_clearance(cut.layer));

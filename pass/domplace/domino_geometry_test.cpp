@@ -501,17 +501,21 @@ TEST(DominoGeometry, OwnerConventionSelectsTheTemplateRows) {
   EXPECT_GE(g.macro.pins.at("R0").shapes[0].rect.yl, .27);
   EXPECT_TRUE(check(in, g.macro, g.halves).ok);
 }
-TEST(DominoGeometry, Sky130EngineRefusalIsUnverifiedNotPassed) {
-  // The pin-access engine fails closed on sky130 mcon ENCLOSURE rules; the
-  // vertical rule, outline and PG checks still run and pass.
-  const auto in = geometry_inputs(sky130(), kInv, kSky130Route);
-  const auto g  = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
-  const auto c  = check(in, g.macro, g.halves);
-  EXPECT_FALSE(c.ok);
-  EXPECT_TRUE(c.failures.empty()) << c.failures.front();
-  EXPECT_EQ(c.unsupported, std::vector<std::string>{"unsupported mcon cut rules"});
+TEST(DominoGeometry, Sky130MconEnclosuresAreCheckedAndUnknownCutRulesRemainUnverified) {
+  auto       tech = sky130();
+  const auto in   = geometry_inputs(tech, kInv, kSky130Route);
+  const auto g    = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
+  const auto c    = check(in, g.macro, g.halves);
+  EXPECT_TRUE(c.ok);
+  EXPECT_TRUE(c.unsupported.empty());
   EXPECT_EQ(c.x_phases, 1u);
   EXPECT_EQ(std::count_if(c.cases.begin(), c.cases.end(), [](const auto& k) { return k.compatible; }), 4);
+  tech.cut_layers.at("mcon").unsupported.insert("unmodeled cut property");
+  const auto changed = geometry_inputs(tech, kInv, kSky130Route);
+  const auto refused = check(changed, g.macro, g.halves);
+  EXPECT_FALSE(refused.ok);
+  EXPECT_TRUE(refused.failures.empty());
+  EXPECT_EQ(refused.unsupported, std::vector<std::string>{"unsupported mcon cut rules"});
 }
 TEST(DominoGeometry, InvalidInputsThrow) {
   const auto tech = synthetic();

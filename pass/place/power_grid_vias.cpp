@@ -44,13 +44,22 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
       || !width_matches(c.upper_width, req.upper_size[upper_vertical ? 0 : 1])) {
     return {};
   }
+  const auto mapped = ph::mapped_via(tech,
+                                     c.cut,
+                                     double(req.lower_size[lower_vertical ? 0 : 1]) / dbu,
+                                     double(req.upper_size[upper_vertical ? 0 : 1]) / dbu,
+                                     true,
+                                     c.name);
+  if (mapped && (!*mapped || c.generated)) {
+    return {};
+  }
   if (apply_enclosures) {
     // Enclosure alternatives reuse this validated candidate. Re-parsing the
     // LEF58 tables for each recursive alternative dominated the macro probe.
     const auto& cut     = tech.cut_layers.at(c.cut);
     const auto  classes = cut_classes(cut, dbu);
     auto        table   = cut_table_spacing(cut, dbu, classes);
-    int64_t     spacing = 0;
+    int64_t     spacing = ph::conditional_cut_spacing_bound(cut, dbu);
     for (double s : cut.spacing) {
       spacing = std::max(spacing, exact_units(s, dbu));
     }
@@ -60,15 +69,15 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
         throw std::invalid_argument("unsupported PG cut layer rule: " + feature);
       }
     }
-    if (spacing) {
-      c.pitch = {c.size[0] + spacing, c.size[1] + spacing};
-    }
     if (table) {
       const bool matched = std::any_of(classes.begin(), classes.end(), [&](const auto& item) { return item.second == c.size; });
       if (!matched) {
         return {};
       }
-      c.pitch = {c.size[0] + *table, c.size[1] + *table};
+      spacing = std::max(spacing, *table);
+    }
+    if (spacing) {
+      c.pitch = {c.size[0] + spacing, c.size[1] + spacing};
     }
     if (c.pitch[0] < c.size[0] || c.pitch[1] < c.size[1] || c.pitch[0] == 0 || c.pitch[1] == 0) {
       throw std::invalid_argument("PG via has no supported cut pitch");
@@ -110,7 +119,7 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     if (available < c.size[axis]) {
       return {};
     }
-    count[axis] = 1 + (available - c.size[axis]) / c.pitch[axis];
+    count[axis] = mapped ? 1 : 1 + (available - c.size[axis]) / c.pitch[axis];
   }
   if (count[0] > 1000000 || count[1] > 1000000 / count[0]) {
     throw std::invalid_argument("oversized PG via array");

@@ -276,6 +276,63 @@ namespace {
 // route.detour_max: a path longer than detour_max times its reference (the distance between its ends,
 // plus 16 pitches without gcell hints) fails as "detour"; a loose bound routes the same net; the ratio is counted
 // either way.
+TEST(RouteRules, MustJoinAllPortsRoutesASingleLogicalEndpoint) {
+  auto libraries = lefs();
+  libraries.push_back(write("split.lef", R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  PIN LEF58_MUSTJOINALLPORTS STRING ;
+END PROPERTYDEFINITIONS
+MACRO split
+  CLASS CORE ; ORIGIN 0 0 ; SIZE 2.76 BY 2.72 ; SYMMETRY X Y ; SITE unithd ;
+  PIN A
+    DIRECTION INPUT ; USE SIGNAL ;
+    PROPERTY LEF58_MUSTJOINALLPORTS "MUSTJOINALLPORTS ;" ;
+    PORT LAYER li1 ; RECT 0.15 0.5 0.75 2.2 ; END
+    PORT LAYER li1 ; RECT 1.6 0.5 2.2 2.2 ; END
+  END A
+END split
+END LIBRARY
+)"));
+  const auto def = write("split.def",
+                         frame("COMPONENTS 1 ;\n- a split + PLACED ( 4600 2720 ) FS ;\nEND COMPONENTS\n",
+                               "NETS 1 ;\n- loop ( a A ) + USE SIGNAL ;\nEND NETS\n"));
+  Router     r;
+  r.setup(libraries, def);
+  const int net = net_index(r, "loop");
+  ASSERT_GE(net, 0);
+  ASSERT_EQ(r.nets[net].pins.size(), 2u);
+  ASSERT_NE(r.nets[net].pins[0].port, r.nets[net].pins[1].port);
+  r.touched.resize(r.nets.size());
+  r.probe_skip.assign(r.nets.size(), 0);
+  r.keep_tracks.resize(r.nets.size());
+  ASSERT_TRUE(r.route_net(net)) << r.nets[net].fail_why;
+  const auto output = (tmp_dir() / "split-routed.def").string();
+  r.write_def(def, output);
+  const auto routed = ph::read_def(output);
+  ASSERT_TRUE(ph::check_route_connectivity(r.tech, routed, routed.nets.at(0)).connected);
+}
+TEST(RouteRules, WidthViaMapDropsPinLandingsThatNeedAnotherVia) {
+  // A2 is a 0.33 um wide li1 bar. The stack has one pin via, chosen for default-width metal.
+  const auto landings = [](const std::string& name, const std::string& map) {
+    auto libraries = lefs();
+    libraries.push_back(write(name,
+                              "VERSION 5.8 ;\nPROPERTYDEFINITIONS\n LIBRARY LEF58_METALWIDTHVIAMAP STRING \"" + map
+                                  + "\" ;\nEND PROPERTYDEFINITIONS\nEND LIBRARY\n"));
+    Router r;
+    r.setup(libraries, write("mux.def", frame(kMux, kNets)));
+    EXPECT_EQ(r.CL[0].via, "L1M1_PR");
+    const auto& pins = r.nets[net_index(r, "a2")].pins;
+    const auto  a2   = std::find_if(pins.begin(), pins.end(), [](const Pin& p) { return p.lef == "A2"; });
+    return std::pair{a2->cands.size(), r.stat["pin_landings_width_via_map"]};
+  };
+  const auto plain = landings("via_map_plain.lef", "METALWIDTHVIAMAP VIA mcon 0.17 0.14 L1M1_PR ;");
+  EXPECT_GT(plain.first, 0u);
+  EXPECT_EQ(plain.second, 0);
+  const auto wide
+      = landings("via_map_wide.lef", "METALWIDTHVIAMAP VIA mcon 0.17 0.14 L1M1_PR VIA mcon 0.3 0.4 0.14 0.14 L1M1_PR_C ;");
+  EXPECT_EQ(wide.first, 0u);
+  EXPECT_GT(wide.second, 0);
+}
 TEST(RouteRules, DetourBoundFailsALongerPath) {
   const std::string comps
       = "COMPONENTS 2 ;\n- u0 sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"

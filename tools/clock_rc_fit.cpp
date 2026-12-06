@@ -50,8 +50,8 @@ void fit(const char* def, const char* spef, const char* manifest, const char* li
   if (drivers.empty()) {
     throw std::invalid_argument("no native branches to fit");
   }
-  auto                                               fp   = physical::read_def_snapshot(def);
   const auto                                         tech = physical::read_lef(lefs);
+  auto                                               fp   = physical::read_def_snapshot(def, &tech);
   std::map<std::string_view, const physical::Macro*> masters;
   for (const auto& c : fp.components) {
     if (drivers.contains(c.name.str())) {

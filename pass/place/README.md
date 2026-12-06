@@ -947,6 +947,16 @@ physical dimensions or pin offsets. Row flips apply only to CORE cells; BLOCK
 macros keep their supplied orientation, including when a warm cache hit locks
 them.
 
+LEF 5.8 pin ports and obstructions accept colored rectangles, Manhattan paths,
+polygons and via placements, including their `ITERATE` forms. Placement and
+routing use the individual rectangles of a Manhattan polygon, including its
+concavities. Diagonal pin polygons provide inscribed grid rectangles for access.
+The fringe blocks foreign routes. The macro LEF writer preserves the polygon
+vertices, original mask numbers, layer spacing or design-rule width, and effective
+`FIXEDMASK` constraint. Native route verification checks explicit pin spacing
+and design-rule width against routed geometry. New routes use unassigned masks.
+The native checker does not perform multi-pattern coloring or signoff.
+
 Real BLOCK macros align their actual origins to signal-pin access on routing
 tracks before standard-cell packing. Imported DEF TRACKS take precedence;
 explicit LEF layer offsets and pitches provide a fallback. The search transforms
@@ -1014,7 +1024,7 @@ A full placement with `synth.place.pcrs.clock=true` selects the power-grid strat
 from the input LEFs when a registered power-grid profile matches. With other clock
 flows, `--set synth.place.pg=auto` requests the native grid. `synth.place.pg=off`
 keeps grid construction external. The native grid includes handoff taps and uses the
-profile's supply layers, connections and strap dimensions. Setting
+profile's supply layers, connections and strap dimensions. Followpin rails use the narrowest compatible edge pin among the one-row standard cells instantiated on each site. A site with no such instance uses the library masters for that site. Setting
 `synth.place.handoff.taps=false` suppresses automatic selection with native CTS.
 
 | Technology | Core strap layers | Default pitch on each layer (µm) |

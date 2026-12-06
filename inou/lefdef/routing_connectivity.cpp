@@ -23,6 +23,23 @@ Route_components::Route_components(const Floorplan& fp) : frame_(&fp), data_(fp.
 bool Route_components::matches(const Floorplan& fp) const {
   return frame_ == &fp && data_ == fp.components.data() && size_ == fp.components.size();
 }
+bool Route_components::needs_route(const Technology& tech, const Net& net) const {
+  if (net.connections.size() != 1) {
+    return net.connections.size() > 1;
+  }
+  const auto& endpoint = net.connections.front();
+  const auto  cell     = find(endpoint.instance);
+  if (endpoint.instance == "PIN" || cell == end()) {
+    return false;
+  }
+  // A connection the library cannot resolve has no second port to join.
+  const auto master = tech.macros.find(cell->second->macro);
+  if (master == tech.macros.end()) {
+    return false;
+  }
+  const auto pin = master->second.pins.find(endpoint.pin);
+  return pin != master->second.pins.end() && pin->second.access_count() > 1;
+}
 namespace {
 Route_connectivity check_connectivity(const Technology& tech, const Floorplan& fp, const Net& net,
                                       const Route_components* components, const Route_width_rules* trial_rules,
@@ -30,7 +47,7 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
                                       bool require_route_pair) {
   Route_connectivity out;
   try {
-    if (require_route_pair && (net.connections.size() < 2 || net.wires.empty())) {
+    if (require_route_pair && (net.connections.empty() || net.wires.empty())) {
       throw std::runtime_error("missing endpoints or route");
     }
     Routing_occupancy   index(fp.dbu);
@@ -103,7 +120,10 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
     if (components && !components->matches(fp)) {
       throw std::invalid_argument("component index does not match routing floorplan");
     }
-    const auto append_pin = [&](const std::vector<Shape>& shapes, const auto& transform) {
+    if (require_route_pair && !components->needs_route(tech, net)) {
+      throw std::runtime_error("missing endpoints or route");
+    }
+    const auto append_pin = [&](std::span<const Shape> shapes, const auto& transform) {
       if (shapes.empty()) {
         throw std::runtime_error("empty endpoint pin");
       }
@@ -157,7 +177,9 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
         throw std::runtime_error("unphysical endpoint");
       }
       const auto& pin = master.pins.at(endpoint.pin);
-      append_pin(pin.shapes, [&](const Rect& r) { return placed_rect(master, cell.place, fp.dbu, r); });
+      for (size_t port = 0; port < pin.access_count(); ++port) {
+        append_pin(pin.access_shapes(port), [&](const Rect& r) { return placed_rect(master, cell.place, fp.dbu, r); });
+      }
     }
     for (const auto& pin : physical_pin_unions) {
       append_pin(pin, [](const Rect& rect) { return rect; });

@@ -15,6 +15,7 @@
 #include <tuple>
 
 #include "cell_criticality.hpp"
+#include "inou/lefdef/cell_edge_rules.hpp"
 #include "pass/timing/critical_targets.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -66,6 +67,7 @@ struct Model {
   std::vector<std::vector<const ph::Shape*> const*>    implants;
   std::map<std::string, std::vector<const ph::Shape*>> implant_masters;
   double                                               implant_gap = 0;
+  ph::Cell_edge_rules                                  edge_rules;
 
   std::vector<Satlegalize_alignment>    alignments;
   std::vector<ph::Shape>                corridors;
@@ -221,7 +223,7 @@ struct Model {
   }
 
   Model(const ph::Technology& technology, ph::Floorplan& frame, const Terminal_legalize_options& controls)
-      : tech(technology), fp(frame), options(controls) {
+      : tech(technology), fp(frame), options(controls), edge_rules(tech, fp.dbu) {
     if (options.route_vias && !options.route_drc) {
       throw std::invalid_argument("terminal via access requires route DRC");
     }
@@ -420,7 +422,13 @@ struct Model {
     const auto* b = origin_bounds(cell);
     return !b || (x >= b->xl && x <= b->xh && y >= b->yl && y <= b->yh);
   }
-  bool implant_conflict(size_t a, const Ann_place& ap, size_t b, const Ann_place& bp) const {
+  bool has_pair_rules(size_t cell) const {
+    return (!implants.empty() && !implants[cell]->empty()) || (!edge_rules.empty() && edge_rules.has_edges(fp.components[cell]));
+  }
+  bool placement_rule_conflict(size_t a, const Ann_place& ap, size_t b, const Ann_place& bp) const {
+    if (edge_rules.conflict(fp.components[a], ap, fp.components[b], bp)) {
+      return true;
+    }
     if (implants.empty() || implants[a]->empty() || implants[b]->empty()) {
       return false;
     }
@@ -482,14 +490,15 @@ struct Model {
         blocked |= satlegalize_obstructs(tech, fp.components[cell], p, corridors[corridor], fp.dbu);
       }
     });
-    if (!implants.empty() && !implants[cell]->empty()) {
-      grid.each(box(p).expanded(obstruction_margins[cell] + implant_gap + 1), [&](size_t bin, double) {
-        for (auto other : bin_obstacles[bin]) {
-          if (!blocked && cell != other) {
-            blocked = implant_conflict(cell, p, other, fp.components[other].place);
-          }
-        }
-      });
+    if (has_pair_rules(cell)) {
+      grid.each(box(p).expanded(obstruction_margins[cell] + std::max<double>(implant_gap, edge_rules.reach()) + 1),
+                [&](size_t bin, double) {
+                  for (auto other : bin_obstacles[bin]) {
+                    if (!blocked && cell != other) {
+                      blocked = placement_rule_conflict(cell, p, other, fp.components[other].place);
+                    }
+                  }
+                });
     }
     if (blocked) {
       return false;
@@ -581,7 +590,7 @@ struct Model {
       const auto chosen = std::clamp(wanted, a, b);
       if (dense_menu || !pack_from_gaps) {
         const auto usable = candidate(cell, row, chosen, result, limit, !dense_menu, complete_menu);
-        if (!usable && !dense_menu && !implants.empty() && !implants[cell]->empty()) {
+        if (!usable && !dense_menu && has_pair_rules(cell)) {
           // Implant keepouts may end inside the free interval. Try each direction
           // up to its first usable site, before considering the far end of the row.
           for (auto left = chosen; left > a;) {
@@ -1090,21 +1099,21 @@ struct Model {
         }
       }
     }
-    if (!implants.empty()) {
+    if (!implants.empty() || !edge_rules.empty()) {
       for (size_t a = 0; a < endpoints.size(); ++a) {
-        if (implants[endpoints[a].cell]->empty()) {
+        if (!has_pair_rules(endpoints[a].cell)) {
           continue;
         }
         for (size_t b = a + 1; b < endpoints.size(); ++b) {
-          if (implants[endpoints[b].cell]->empty()) {
+          if (!has_pair_rules(endpoints[b].cell)) {
             continue;
           }
           for (size_t i = 0; i < endpoints[a].choices.size(); ++i) {
             for (size_t j = 0; j < endpoints[b].choices.size(); ++j) {
-              if (implant_conflict(endpoints[a].cell,
-                                   endpoints[a].choices[i].place,
-                                   endpoints[b].cell,
-                                   endpoints[b].choices[j].place)) {
+              if (placement_rule_conflict(endpoints[a].cell,
+                                          endpoints[a].choices[i].place,
+                                          endpoints[b].cell,
+                                          endpoints[b].choices[j].place)) {
                 solver.clause({-endpoints[a].literals[i], -endpoints[b].literals[j]});
               }
             }
@@ -1633,7 +1642,7 @@ struct Model {
     }
     for (size_t i = 0; i < ca.size(); ++i) {
       for (size_t j = 0; j < cb.size(); ++j) {
-        bool valid = overlap(box(ca[i].place), box(cb[j].place)) == 0 && !implant_conflict(a, ca[i].place, b, cb[j].place);
+        bool valid = overlap(box(ca[i].place), box(cb[j].place)) == 0 && !placement_rule_conflict(a, ca[i].place, b, cb[j].place);
         if (!installed[a] && !installed[b] && ca[i].row == cb[j].row) {
           valid &= ca[i].end <= cb[j].start || cb[j].end <= ca[i].start;
         }
@@ -2027,6 +2036,7 @@ Terminal_legalize_report terminal_legalize(const physical::Technology& tech, phy
   Model model(tech, proposal, options);
   model.run(timing);
   ph::check_implant_rules(tech, proposal);
+  model.edge_rules.check(proposal);
   for (size_t i = 0; i < options.domains.size(); ++i) {
     model.report.bounded_cells += options.domains[i].origins.has_value();
     if (options.domains[i].hold) {

@@ -1625,12 +1625,24 @@ std::vector<double> satlegalize_obstruction_margins(const physical::Technology& 
     auto [it, inserted] = by_master.try_emplace(cell.macro, 0.);
     if (inserted && tech.macros.contains(cell.macro)) {
       const auto& macro = tech.macros.at(cell.macro);
-      for (const auto& shape : macro.obstructions) {
+      const auto  add   = [&](const ph::Shape& shape) {
         const auto& rule   = shape.obstruction_rule;
-        const auto  margin = rule.kind == ph::Obstruction_rule::spacing ? ph::rule_dbu(rule.microns, fp.dbu) : 0.;
+        const auto  margin = rule.has_spacing() ? rule.spacing_dbu(fp.dbu) : 0.;
         const auto  r      = shape.rect.translated(macro.origin_x, macro.origin_y);
         const auto  reach  = std::max({-r.xl, -r.yl, r.xh - macro.width, r.yh - macro.height}) * fp.dbu + margin;
         it->second         = std::max(it->second, std::ceil(reach - 1e-9));
+      };
+      for (const auto& shape : macro.obstructions) {
+        add(shape);
+      }
+      // Pin metal counts only with an explicit PORT spacing. Ordinary pin metal that overhangs the footprint
+      // (shared supply rails) abuts by construction and keeps no margin.
+      for (const auto& [name, pin] : macro.pins) {
+        for (const auto& shape : pin.shapes) {
+          if (shape.obstruction_rule.has_spacing()) {
+            add(shape);
+          }
+        }
       }
     }
     margins.push_back(it->second);
@@ -1653,7 +1665,7 @@ bool satlegalize_obstructs(const physical::Technology& tech, const physical::Com
       return !route_rules->spacing(corridor, placed).legal;
     }
     const auto& rule   = shape.obstruction_rule;
-    const auto  margin = rule.kind == ph::Obstruction_rule::spacing ? ph::rule_dbu(rule.microns, dbu) : 0.;
+    const auto  margin = rule.has_spacing() ? rule.spacing_dbu(dbu) : 0.;
     return ph::spacing_conflict(placed.rect, corridor.rect, margin, tech.clearance_measure);
   };
   // Supply pins are immutable metal, even when LEF does not list them in OBS.

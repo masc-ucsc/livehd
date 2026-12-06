@@ -727,7 +727,7 @@ A <strong>bin</strong> is a uniform legalization tile with usable capacity, befo
 <p>The bundle records the order of its technology, cell and macro LEFs. A frame from another source is passed as <code>def:design.def lef:tech.lef lef:cells.lef</code>, technology LEF first. Routing options are <code>--set route.NAME=VALUE</code>; they do not start with <code>synth.place.</code>.</p>
 
 <h3 id="route-model">The model: tracks, intervals and one via per crossing</h3>
-<p>Every signal wire is a default-width piece on a track of the DEF, on a layer that runs in one direction. Every via is the technology's default single-cut via where two tracks cross. A track is a sorted list of intervals, each owned by a net, by fixed metal or by a cell. Routing a net means finding free intervals and crossings, and a wire is legal when it satisfies five rules against the intervals around it:</p>
+<p>Every signal wire is a default-width piece on a track of the DEF, on a layer that runs in one direction. At each track crossing the router uses a single-cut via selected by the technology’s metal-width via map or its default via rule. A track is a sorted list of intervals, each owned by a net, by fixed metal or by a cell. Routing a net means finding free intervals and crossings, and a wire is legal when it satisfies five rules against the intervals around it:</p>
 <div class="table-wrap"><table class="params">
 <thead><tr><th scope="col">Rule</th><th scope="col">What it keeps</th><th scope="col">Read from the technology LEF</th></tr></thead>
 <tbody>
@@ -768,7 +768,7 @@ A <strong>bin</strong> is a uniform legalization tile with usable capacity, befo
 <h3 id="route-limits">What it does not do</h3>
 <ul>
 <li><strong>No clock tree.</strong> The router routes the clock nets it finds, first. If placement did not build a clock tree (<code>synth.place.pcrs.clock=false</code>, the default), the clock is one net with every flop on it; the router will try to route it as one net.</li>
-<li><strong>One via per cut layer</strong>, the default single-cut via with the narrowest pads. No via doubling, no rotated or off-track vias.</li>
+<li><strong>One via per cut layer</strong>, the eligible single-cut via with the narrowest pads across the wires. No via doubling, no rotated or off-track vias.</li>
 <li><strong>No antenna repair, no metal fill, no power routing.</strong> Power and ground come from the frame.</li>
 <li><strong>Timing enters through order and protection only</strong>: which nets route first, whose cells are fixed, and (off by default) extra spacing for the worst nets. There is no timing-driven layer choice and no extraction inside the router.</li>
 <li><strong>Macro pins</strong> must be bars of the default wire width at the macro edge.</li>

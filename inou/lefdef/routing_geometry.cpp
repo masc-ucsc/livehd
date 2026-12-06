@@ -89,6 +89,8 @@ std::vector<Shape> via_geometry(const Technology& tech, const Floorplan& fp, con
     shapes = it->second.shapes;
     for (auto& shape : shapes) {
       shape.rect = scaled(shape.rect, fp.dbu);
+      // A DEF via instance without MASK has no assigned colors, even on a colored master.
+      shape.obstruction_rule.mask = 0;
     }
   }
   if (shapes.empty()) {

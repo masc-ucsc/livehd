@@ -89,6 +89,27 @@ TEST(PowerGrid, TwoRowMastersDoNotDefineTheRowRails) {
   shorted.macros.at("cell").pins.erase("VSS");
   EXPECT_THROW(plan_power_grid(shorted, frame(), power_grid_profile("pg_asap7", shorted)), std::invalid_argument);
 }
+TEST(PowerGrid, RowRailsUseInstantiatedMastersBeforeLibraryAlternatives) {
+  auto t                                   = technology();
+  t.macros["spare"]                        = t.macros.at("cell");
+  auto& spare                              = t.macros.at("spare");
+  spare.pins.at("VDD").shapes.front().rect = {0, .265, .108, .275};
+  spare.pins.at("VSS").shapes.front().rect = {0, -.005, .108, .005};
+  auto fp                                  = frame();
+  fp.components.push_back({"selected", "cell", {}});
+  const auto profile = power_grid_profile("pg_asap7", t);
+  const auto plan    = plan_power_grid(t, fp, profile);
+  const auto it      = std::ranges::find_if(plan.metal, [](const auto& m) { return m.followpin; });
+  ASSERT_NE(it, plan.metal.end());
+  EXPECT_EQ(it->rect.yh - it->rect.yl, 18);
+  fp.components.push_back({"also_selected", "spare", {}});
+  const auto mixed = plan_power_grid(t, fp, profile);
+  for (const auto& shape : mixed.metal) {
+    if (shape.followpin) {
+      EXPECT_EQ(shape.rect.yh - shape.rect.yl, 10);
+    }
+  }
+}
 TEST(PowerGrid, ShortRowsReceiveSupplementalFeeders) {
   const auto tech = technology();
   auto       fp   = frame();

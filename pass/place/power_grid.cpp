@@ -36,15 +36,16 @@ struct Rails {
 };
 // Read the physical lower/upper rails from ordinary standard-cell PG pins.
 // A second followpin layer may have no PG pins (ASAP7 M2); it uses the same rail
-// width. Conflicting masters are unsupported instead of arbitrarily choosing one.
+// width. Polarities must agree across the masters that share the row.
 // Only one-row masters define a row's rails: a multi-row master (a two-row
 // domino abstract) spans several rows, and its PG rail parity is a placement
 // legality check (pg_rails.hpp), not a property of the site.
-Rails site_rails(const ph::Technology& tech, const Pg_profile& p, const std::string& site, int64_t dbu) {
+Rails site_rails(const ph::Technology& tech, const Pg_profile& p, const std::string& site, int64_t dbu,
+                 const std::set<std::string>& used) {
   Rails      result;
   const auto row = tech.sites.find(site);
   for (const auto& [name, master] : tech.macros) {
-    if (master.site != site || master.klass != "CORE" || master.virtual_proxy
+    if ((!used.empty() && !used.contains(name)) || master.site != site || master.klass != "CORE" || master.virtual_proxy
         || (row != tech.sites.end() && dimension(master.height, dbu) != dimension(row->second.height, dbu))) {
       continue;
     }
@@ -68,10 +69,10 @@ Rails site_rails(const ph::Technology& tech, const Pg_profile& p, const std::str
             continue;
           }
           const auto width = dimension(r.yh - r.yl, dbu);
-          if (width <= 0 || width % 2 || (found.width != 0 && found.width != width)) {
+          if (width <= 0 || width % 2) {
             throw std::invalid_argument("unsupported standard-cell PG rail width: " + name);
           }
-          found.width    = width;
+          found.width    = found.width ? std::min(found.width, width) : width;
           auto& polarity = center == 0 ? found.bottom : found.top;
           if (polarity != -1 && polarity != net) {
             throw std::invalid_argument("overlapping power/ground rails in LEF master: " + name);
@@ -83,11 +84,18 @@ Rails site_rails(const ph::Technology& tech, const Pg_profile& p, const std::str
     if (found.bottom < 0 || found.top < 0) {
       continue;
     }
-    if (found.bottom == found.top
-        || (result.width && (result.width != found.width || result.bottom != found.bottom || result.top != found.top))) {
+    if (found.bottom == found.top || (result.width && (result.bottom != found.bottom || result.top != found.top))) {
       throw std::invalid_argument("incompatible standard-cell rail geometry for site: " + site);
     }
+    // A centered strap of the smallest width fits every participating edge pin.
+    if (result.width) {
+      found.width = std::min(found.width, result.width);
+    }
     result = found;
+  }
+  if (!result.width && !used.empty()) {
+    // An empty row plan or a site occupied only by rail-less macros needs a library reference.
+    return site_rails(tech, p, site, dbu, {});
   }
   if (!result.width) {
     throw std::invalid_argument("no standard-cell PG edge rails for site: " + site);
@@ -107,6 +115,10 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
   require_rect(fp.die);
   Power_grid_plan plan;
   plan.core = {fp.die.xh, fp.die.yh, fp.die.xl, fp.die.yl};
+  std::set<std::string> used;
+  for (const auto& instance : fp.components) {
+    used.emplace(instance.macro.str());
+  }
   std::map<std::string, Rails> rails;
   // Group and merge coincident followpins (including adjacent row segments).
   using Key = std::tuple<std::string, int, int64_t, int64_t>;  // layer, net, y, width
@@ -133,7 +145,7 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
     row_spans[row.y].emplace_back(row.x, xend);
     plan.core = plan.core.hull({double(row.x), double(row.y), double(xend), double(yend)});
     if (!rails.contains(row.site)) {
-      rails.emplace(row.site, site_rails(tech, profile, row.site, fp.dbu));
+      rails.emplace(row.site, site_rails(tech, profile, row.site, fp.dbu, used));
     }
     const auto& rail = rails.at(row.site);
     if (rail.width >= height) {

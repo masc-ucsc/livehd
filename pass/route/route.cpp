@@ -11,8 +11,6 @@
 //   R4 cuts of one cut layer keep the Euclidean cut spacing.
 // A wire is legal when it is inserted, so the router never negotiates over shorts.
 #include "route.hpp"
-#include "pass/place/gcell_hints.hpp"
-#include "pass/place/steiner_topology.hpp"
 
 #include <algorithm>
 #include <array>
@@ -43,12 +41,17 @@
 #include <unordered_map>
 #include <vector>
 
+#include "inou/lefdef/cell_edge_rules.hpp"
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
+#include "inou/lefdef/routing_rules.hpp"
+#include "pass/place/gcell_hints.hpp"
+#include "pass/place/sat_solver.hpp"
+#include "pass/place/steiner_topology.hpp"
 #include "pass/route/route_identity.hpp"
 #include "pass/route/route_tech.hpp"
-#include "pass/place/sat_solver.hpp"
 
 namespace ph = livehd::physical;
 
@@ -193,6 +196,7 @@ struct Cand {
 struct Pin {
   int               comp = -1;  // component index, -1 for a terminal
   std::string       name, lef;
+  size_t            port = 0;
   int               cx = 0, cy = 0;
   std::vector<Cand> cands;
   int               used = -1;  // chosen candidate once connected
@@ -1368,7 +1372,7 @@ struct Router {
   // ---------- setup ----------
   void setup(const std::vector<std::string>& lefs, const std::string& def, const ph::Floorplan* frame = nullptr) {
     tech = ph::read_lef(lefs);
-    fp   = frame ? *frame : ph::read_def_snapshot(def);
+    fp   = frame ? *frame : ph::read_def_snapshot(def, &tech);
     for (const auto& b : fp.snapshot_blockages) {
       if (!b.polygons.empty() || b.spacing >= 0 || b.design_rule_width >= 0 || b.partial_density >= 0 || b.mask != 0) {
         throw std::runtime_error("rf_route models rectangular DEF BLOCKAGES without spacing, width, density or mask only");
@@ -1628,6 +1632,10 @@ struct Router {
     }
     std::unordered_map<std::string, int> comp_index;
     for (size_t i = 0; i < fp.components.size(); ++i) {
+      const auto& master = fp.components[i].macro.str();
+      if (!tech.macros.at(master).has_size) {
+        throw std::runtime_error("placed LEF macro has no SIZE: " + master);
+      }
       comp_index.emplace(fp.components[i].name.str(), int(i));
     }
     // A nondefault rule is served when it keeps the default widths and asks for a spacing that one empty neighbour
@@ -1636,6 +1644,16 @@ struct Router {
     for (const auto& [net_name, rule] : fp.snapshot_ndr.net_rules) {
       if (spaced_rules.contains(rule)) {
         continue;
+      }
+      if (fp.snapshot_ndr.library_rules.contains(rule)) {
+        const auto& ndr           = tech.nondefault_rules.at(rule);
+        const bool  special_width = std::ranges::any_of(ndr.layers, [](const auto& item) {
+          return item.second.wire_extension || item.second.diagonal_width;
+        });
+        if (special_width || !ndr.use_vias.empty() || !ndr.vias.empty() || !ndr.use_via_rules.empty() || !ndr.min_cuts.empty()
+            || !ndr.same_net.empty()) {
+          throw std::runtime_error("rf_route cannot honor LEF nondefault via, extension or same-net constraints: " + rule);
+        }
       }
       const auto widths  = fp.nondefault_rules.find(rule);
       const auto spacing = fp.snapshot_ndr.spacing.find(rule);
@@ -1656,6 +1674,7 @@ struct Router {
       }
       spaced_rules.insert(rule);
     }
+    const ph::Route_components route_cells(fp);
     const auto named_clocks = livehd::routing::resolve_clock_list(fp, opt.clock_nets);
     cinfo.resize(fp.components.size());
     for (size_t i = 0; i < fp.components.size(); ++i) {
@@ -1672,10 +1691,10 @@ struct Router {
           continue;
         }
         const int ci = comp_index.at(c.instance.str());
-        if (!n.wires.empty() && !adopt_this(n)) {
+        if (!n.wires.empty() && !adopt_this(n, route_cells)) {
           cinfo[ci].fixed_wire = true;
           cinfo[ci].movable    = false;  // its existing conductor stays at this pin
-        } else if (n.connections.size() >= 2) {
+        } else if (route_cells.needs_route(tech, n)) {
           pin_net.emplace(c.instance.str() + "/" + c.pin.str(), int(ni));
           if (clock) {
             const auto& m = tech.macros.at(fp.components[ci].macro.str());
@@ -1850,13 +1869,13 @@ struct Router {
       auto&       net      = nets[ni];
       net.name             = n.name.str();
       const bool requested = only.erase(net.name) != 0;
-      if (adopt_this(n)) {
+      if (adopt_this(n, route_cells)) {
         adopted.push_back(int(ni));  // its wires become its route once its pins are known (adopt_wires)
       } else if (!n.wires.empty()) {
         ph::visit_route_geometry(tech, fp, n, [&](const ph::Shape& s) { obstacle(s.layer, s.rect, -2); });
         net.skip = true;
         ++stat["fixed_nets"];
-      } else if (n.connections.size() < 2 || (!opt.only.empty() && !requested)) {
+      } else if (!route_cells.needs_route(tech, n) || (!opt.only.empty() && !requested)) {
         net.skip = true;
       }
       // The clock stage routes the clock nets alone. The other nets are held, not skipped: they stay out of the route
@@ -1895,6 +1914,15 @@ struct Router {
       int                      xl = INT32_MAX, yl = INT32_MAX, xh = INT32_MIN, yh = INT32_MIN;
       std::vector<Own>         own_tmp;
       std::vector<std::string> pin_names_tmp;
+      const auto               add_pin = [&](Pin p) {
+        xl = std::min(xl, p.cx);
+        xh = std::max(xh, p.cx);
+        yl = std::min(yl, p.cy);
+        yh = std::max(yh, p.cy);
+        pin_names_tmp.push_back(p.name);
+        net.pins.push_back(std::move(p));
+        ++stat["pins"];
+      };
       for (const auto& c : fp.nets[ni].connections) {
         Pin p;
         if (c.instance.str() == "PIN") {
@@ -1933,15 +1961,16 @@ struct Router {
           p.comp = comp_index.at(c.instance.str());
           p.name = c.instance.str() + "/" + c.pin.str();
           p.lef  = c.pin.str();
-          pin_access(p, c.pin.str());
+          const auto& pin = tech.macros.at(fp.components[p.comp].macro.str()).pins.at(p.lef);
+          for (size_t port = 0; port < pin.access_count(); ++port) {
+            Pin endpoint  = p;
+            endpoint.port = port;
+            pin_access(endpoint, p.lef);
+            add_pin(std::move(endpoint));
+          }
+          continue;
         }
-        xl = std::min(xl, p.cx);
-        xh = std::max(xh, p.cx);
-        yl = std::min(yl, p.cy);
-        yh = std::max(yh, p.cy);
-        pin_names_tmp.push_back(p.name);
-        net.pins.push_back(std::move(p));
-        ++stat["pins"];
+        add_pin(std::move(p));
       }
       net.bbox_hp = (xh - xl) + (yh - yl);
       for (size_t i = 1; i < net.pins.size(); ++i) {  // driver first: the tree grows from it
@@ -2120,8 +2149,8 @@ struct Router {
     }
     return name == pin_layer ? -1 : -2;
   }
-  bool adopt_this(const ph::Net& n) const {
-    return opt.adopt && !n.wires.empty() && n.connections.size() >= 2 && (n.use.empty() || n.use == "SIGNAL" || n.use == "CLOCK")
+  bool adopt_this(const ph::Net& n, const ph::Route_components& cells) const {
+    return opt.adopt && !n.wires.empty() && cells.needs_route(tech, n) && (n.use.empty() || n.use == "SIGNAL" || n.use == "CLOCK")
            && adoptable(n);
   }
   bool adoptable(const ph::Net& n) const {
@@ -2419,7 +2448,7 @@ struct Router {
       pin_access(p, p.lef);
       bool       direct = false;
       const bool macro  = m.klass.starts_with("BLOCK");
-      for (const auto& sh : m.pins.at(p.lef).shapes) {
+      for (const auto& sh : m.pins.at(p.lef).access_shapes(p.port)) {
         for (size_t l = 0; l < L.size(); ++l) {
           auto& ly = L[l];
           if (ly.name != sh.layer) {
@@ -4577,7 +4606,7 @@ struct Router {
       std::vector<ph::Rect> rs;
       ph::Rect              hull{1e18, 1e18, -1e18, -1e18};
       bool                  upper = false;
-      for (const auto& s : pdef.shapes) {
+      for (const auto& s : pdef.access_shapes(nets[ni].pins[pi].port)) {
         if (s.layer == pin_layer) {
           rs.push_back(fr(ph::placed_rect(m, pose, fp.dbu, s.rect)));
           hull = hull.hull(rs.back());
@@ -5089,14 +5118,14 @@ struct Router {
     const auto&           m = tech.macros.at(c.macro.str());
     std::vector<ph::Rect> rs;
     ph::Rect              hull{1e18, 1e18, -1e18, -1e18};
-    for (const auto& s : m.pins.at(pin_name).shapes) {
+    for (const auto& s : m.pins.at(pin_name).access_shapes(p.port)) {
       if (s.layer == pin_layer) {
         rs.push_back(ph::placed_rect(m, c.place, fp.dbu, s.rect));
         hull = hull.hull(rs.back());
       }
     }
     if (rs.empty()) {  // no M1: the centre of whatever metal the pin has, for the net box and the pin order
-      for (const auto& s : m.pins.at(pin_name).shapes) {
+      for (const auto& s : m.pins.at(pin_name).access_shapes(p.port)) {
         hull = hull.hull(ph::placed_rect(m, c.place, fp.dbu, s.rect));
       }
       if (hull.xl <= hull.xh) {
@@ -5121,6 +5150,8 @@ struct Router {
       return ph::Rect{x + lp.xl, y + lp.yl, x + lp.xh, y + lp.yh};
     };
     const auto  snap = [&](double v, bool up) { return int((up ? std::ceil(v / grid) : std::floor(v / grid))) * grid; };
+    const bool        width_mapped   = tech.width_via_rules.contains(CL[0].name);
+    const bool        pin_horizontal = tech.layers.at(pin_layer).direction == "HORIZONTAL";
     std::vector<Cand> jogged;
     auto              t0 = std::lower_bound(m2.tc.begin(), m2.tc.end(), int(clo(hull)));
     for (; t0 != m2.tc.end() && *t0 <= chi(hull); ++t0) {
@@ -5154,6 +5185,19 @@ struct Router {
       }
       for (size_t xi = 0; xi < xs.size(); ++xi) {
         const int x  = xs[xi];
+        // LEF58_METALWIDTHVIAMAP: the pin via of the stack was chosen for nominal widths. Where the pin is wide
+        // enough to need another via, this landing is not available.
+        if (width_mapped
+            && !ph::mapped_via(tech,
+                               CL[0].name,
+                               ph::pin_width_through(rs, pin_horizontal, h ? x : *t0, h ? *t0 : x) / fp.dbu,
+                               tech.layers.at(L[0].name).width,
+                               false,
+                               CL[0].via)
+                    .value_or(true)) {
+          ++stat["pin_landings_width_via_map"];
+          continue;
+        }
         auto      hi = std::lower_bound(m2.stops.begin(), m2.stops.end(), x);
         for (auto st : {hi, hi == m2.stops.begin() ? hi : hi - 1}) {
           if (st == m2.stops.end() || std::abs(*st - x) >= pin_step) {
@@ -6255,6 +6299,14 @@ struct Router {
         continue;
       }
       auto& ly = L[o.l];
+      const auto& rules = tech.layers.at(ly.name).rules;
+      if ((rules.wrong_way_min_width && ly.w < ph::rule_dbu(*rules.wrong_way_min_width, fp.dbu))
+          || std::ranges::any_of(rules.spacing, [&](const auto& s) {
+               return s.wrong_direction && ly.spacing < ph::rule_dbu(s.distance, fp.dbu);
+             })) {
+        ++stat["port_jogs_wrong_direction_rule"];
+        continue;
+      }
       if (ly.rect_only) {
         // The jog joins the bar and the landing on the next track into one polygon that is not a rectangle: on a
         // RECTONLY layer (ASAP7 M4 ports at the die edge) every such jog is a 'Rect Only' violation, with a spacing
@@ -8207,7 +8259,7 @@ struct Router {
             continue;
           }
           double lo = 1e18, hi = -1e18;
-          for (const auto& shape : pit->second.shapes) {
+          for (const auto& shape : pit->second.access_shapes(p.port)) {
             lo = std::min(lo, low.horiz ? shape.rect.yl : shape.rect.xl);
             hi = std::max(hi, low.horiz ? shape.rect.yh : shape.rect.xh);
           }
@@ -8722,7 +8774,7 @@ struct Router {
             = net.fail_why == "source-blocked" || net.fail_why == "root-blocked" || net.fail_why == "pocket-blocked";
         if (!failed_pin.extra_access && failed_pin.comp >= 0 && (net.fail_why == "no-candidates" || access_blocked)) {
           const auto& m      = tech.macros.at(fp.components[failed_pin.comp].macro.str());
-          const auto& shapes = m.pins.at(failed_pin.lef).shapes;
+          const auto  shapes = m.pins.at(failed_pin.lef).access_shapes(failed_pin.port);
           if (!ph::hard_macro(m) && !shapes.empty()
               && std::all_of(shapes.begin(), shapes.end(), [&](const auto& s) { return s.layer == pin_layer; })) {
             const auto old          = failed_pin.cands.size();
@@ -10057,7 +10109,9 @@ struct Router {
   // used, so a wrong wire in the file is found even when the tracks in memory look right.
   void verify(const std::string& def, ph::Floorplan* routed = nullptr) {
     const double check_t0 = now_s(), check_c0 = cpu_s();  // vcheck_ms: the verify's own time (not a verify_* finding)
-    auto out = routed ? ph::read_def(def) : ph::read_def_snapshot(def);
+    auto         out = routed && fp.snapshot_ndr.net_rules.empty() && fp.snapshot_ndr.library_rules.empty()
+                           ? ph::read_def(def)
+                           : ph::read_def_snapshot(def, &tech);
     // Every finding names its nets and its geometry, so a count can be traced to a place in the layout.
     struct Finding {
       std::string kind, layer, nets;
@@ -10086,6 +10140,16 @@ struct Router {
     };
     std::vector<Loose>            loose;  // wide or off-track metal
     std::vector<std::vector<Cut>> cuts(CL.size());
+    std::map<std::string, long double> hole_area;
+    for (const auto& [layer, model] : tech.layers) {
+      for (const auto& [area, width] : model.rules.min_enclosed_area) {
+        if (!width) {
+          hole_area[layer] = std::max(hole_area[layer], static_cast<long double>(area) * out.dbu * out.dbu);
+        }
+      }
+    }
+    int64_t                               small_holes = 0;
+    std::map<int, std::vector<ph::Shape>> terminal_metal;
     const auto                    add = [&](const ph::Shape& sh, int net, bool routed = false) {
       for (size_t k = 0; k < CL.size(); ++k) {
         if (CL[k].name == sh.layer) {
@@ -10123,76 +10187,11 @@ struct Router {
     for (const auto& t : out.terminals) {  // a port's metal belongs to its net
       const auto it = net_id.find(t.net);
       for (const auto& sh : t.shapes) {
-        add({sh.layer, ph::orient_rect(sh.rect, 0, 0, t.orientation).translated(t.x, t.y)}, it == net_id.end() ? -1 : it->second);
-      }
-    }
-    // Conductor check from the library the separate checker uses, on a copy of the technology with the cuts that lie
-    // inside one pin removed (one pin is one terminal).
-    ph::Technology conn_tech = tech;
-    {
-      std::map<std::string, std::set<std::set<std::string>>> stacks;
-      for (const auto& [name, via] : conn_tech.vias) {
-        std::set<std::string> metals, cut_layers;
-        for (const auto& shape : via.shapes) {
-          (conn_tech.layers.contains(shape.layer) ? metals : cut_layers).insert(shape.layer);
+        ph::Shape shape{sh.layer, ph::orient_rect(sh.rect, 0, 0, t.orientation).translated(t.x, t.y)};
+        if (it != net_id.end() && hole_area.contains(sh.layer)) {
+          terminal_metal[it->second].push_back(shape);
         }
-        if (metals.size() == 2 && cut_layers.size() == 1 && conn_tech.cut_layers.contains(*cut_layers.begin())) {
-          stacks[*cut_layers.begin()].insert(metals);
-        }
-      }
-      for (auto& [name, macro] : conn_tech.macros) {
-        for (auto& [pin_name, pin] : macro.pins) {
-          const auto original = pin.shapes;
-          std::erase_if(pin.shapes, [&](const auto& shape) {
-            const auto st = stacks.find(shape.layer);
-            if (st == stacks.end() || shape.rect.empty()) {
-              return false;
-            }
-            // A landing may be drawn as several rectangles (a strap with wider ends): the cut has to lie in their union.
-            const auto covered = [&](const std::string& layer) {
-              std::vector<double> ys{shape.rect.yl, shape.rect.yh};
-              for (const auto& rect : original) {
-                if (rect.layer == layer) {
-                  for (double y : {rect.rect.yl, rect.rect.yh}) {
-                    if (y > shape.rect.yl && y < shape.rect.yh) {
-                      ys.push_back(y);
-                    }
-                  }
-                }
-              }
-              std::sort(ys.begin(), ys.end());
-              for (size_t i = 0; i + 1 < ys.size(); ++i) {
-                if (ys[i + 1] - ys[i] < 1e-9) {
-                  continue;
-                }
-                std::vector<std::pair<double, double>> spans;
-                for (const auto& rect : original) {
-                  if (rect.layer == layer && rect.rect.yl <= ys[i] + 1e-9 && rect.rect.yh >= ys[i + 1] - 1e-9) {
-                    spans.emplace_back(rect.rect.xl, rect.rect.xh);
-                  }
-                }
-                std::sort(spans.begin(), spans.end());
-                double at = shape.rect.xl;
-                for (const auto& [lo, hi] : spans) {
-                  if (lo <= at + 1e-9) {
-                    at = std::max(at, hi);
-                  }
-                }
-                if (at < shape.rect.xh - 1e-9) {
-                  return false;
-                }
-              }
-              return true;
-            };
-            std::set<std::string> landings;
-            for (const auto& rect : original) {
-              if (conn_tech.layers.contains(rect.layer) && !landings.contains(rect.layer) && covered(rect.layer)) {
-                landings.insert(rect.layer);
-              }
-            }
-            return st->second.contains(landings);
-          });
-        }
+        add(shape, it == net_id.end() ? -1 : it->second);
       }
     }
     const ph::Route_components                  cells(out);
@@ -10210,11 +10209,17 @@ struct Router {
         }
       }
       if (n.wires.empty()) {
-        if (n.connections.size() >= 2) {  // a count of zero violations must not hide a net that was never wired
+        if (cells.needs_route(tech, n)) {  // a count of zero violations must not hide a net that was never wired
           ++bare_nets;
           note("no-wires", "", n.name.str(), 0, 0, 0, 0);
         }
         continue;
+      }
+      std::map<std::string, std::vector<ph::Rect>> contours;
+      if (auto terms = terminal_metal.find(id); terms != terminal_metal.end()) {
+        for (const auto& shape : terms->second) {
+          contours[shape.layer].push_back(shape.rect);
+        }
       }
       std::vector<ph::Rect> pin_m1;  // M1 metal of the pins this net connects
       for (const auto& c : n.connections) {
@@ -10226,6 +10231,9 @@ struct Router {
         const auto  pp = mc.pins.find(c.pin.str());
         if (pp != mc.pins.end()) {
           for (const auto& sh : pp->second.shapes) {
+            if (hole_area.contains(sh.layer) && !sh.rect.empty()) {
+              contours[sh.layer].push_back(ph::placed_rect(mc, it->second->place, out.dbu, sh.rect));
+            }
             if (sh.layer == pin_layer) {
               pin_m1.push_back(ph::placed_rect(mc, it->second->place, out.dbu, sh.rect));
             } else if (mc.klass.starts_with("BLOCK")) {
@@ -10238,15 +10246,29 @@ struct Router {
           }
         }
       }
+      std::set<std::string> routed_layers;  // a hole in pin metal alone belongs to the library, not to this route
       ph::visit_route_geometry(tech, out, n, [&](const ph::Shape& sh) {
         add(sh, id, true);
+        if (hole_area.contains(sh.layer)) {
+          contours[sh.layer].push_back(sh.rect);
+          routed_layers.insert(sh.layer);
+        }
         if (sh.layer == pin_layer && !ph::rect_union_covers(sh.rect, pin_m1)) {  // a via must land inside the pin it reaches
           ++off_pin;
           note("v1-off-pin", pin_layer, n.name.str(), int(sh.rect.xl), int(sh.rect.yl), int(sh.rect.xh), int(sh.rect.yh));
         }
       });
-      if (n.connections.size() >= 2) {
-        const auto r = ph::check_route_connectivity(conn_tech, out, n, &cells);
+      for (const auto& [layer, rects] : contours) {
+        if (!routed_layers.contains(layer)) {
+          continue;
+        }
+        for (const auto& r : ph::small_enclosed_areas(rects, hole_area.at(layer))) {
+          ++small_holes;
+          note("minimum-enclosed-area", layer, n.name.str(), int(r.xl), int(r.yl), int(r.xh), int(r.yh));
+        }
+      }
+      if (cells.needs_route(tech, n)) {
+        const auto r = ph::check_route_connectivity(tech, out, n, &cells);
         if (!r.connected) {
           ++open_nets;
           note("open", "", n.name.str() + " (" + std::to_string(r.components) + " parts: " + r.reason + ")", 0, 0, 0, 0);
@@ -10747,6 +10769,22 @@ struct Router {
         }
       }
     }
+    int64_t cell_edges = 0;
+    ph::Cell_edge_rules(tech, out.dbu).for_each_violation(out, [&](const ph::Component& a, const ph::Component& b) {
+      ++cell_edges;
+      const auto r
+          = footprint(tech.macros.at(a.macro), a.place, out.dbu).hull(footprint(tech.macros.at(b.macro), b.place, out.dbu));
+      note("cell-edge-spacing", "", a.name + " " + b.name, int(r.xl), int(r.yl), int(r.xh), int(r.yh));
+    });
+    stat["verify_cell_edge_spacing"] = cell_edges;
+    int64_t pin_spacing              = 0;
+    ph::check_routed_pin_rules(tech, out, [&](const ph::Shape& wire, const std::string& net, const std::string& pin_net) {
+      ++pin_spacing;
+      const auto& r = wire.rect;
+      note("pin-spacing", wire.layer, net + " " + pin_net, int(r.xl), int(r.yl), int(r.xh), int(r.yh));
+    });
+    stat["verify_min_enclosed_area"]  = small_holes;
+    stat["verify_pin_spacing"]        = pin_spacing;
     stat["verify_short"]              = shorts;
     stat["verify_end_to_end"]         = end_to_end;
     stat["verify_facing_ends"]        = facing;
@@ -11628,7 +11666,9 @@ Outcome route_frame(const Frame& frame, const Settings& settings, ph::Floorplan*
   std::ostringstream summary;
   run(router, frame, settings.report, settings.agent, summary, routed);
   if (routed && (!settings.verify || settings.verify_repair > 0)) {
-    *routed = ph::read_def(frame.output_def);
+    *routed = router.fp.snapshot_ndr.net_rules.empty() && router.fp.snapshot_ndr.library_rules.empty()
+                  ? ph::read_def(frame.output_def)
+                  : ph::read_def_snapshot(frame.output_def, &router.tech);
   }
   return outcome(router, summary.str());
 }

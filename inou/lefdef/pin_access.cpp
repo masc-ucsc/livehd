@@ -9,6 +9,7 @@
 #include "cut_rules.hpp"
 #include "routing_geometry.hpp"
 #include "routing_occupancy.hpp"
+#include "signal_via.hpp"
 
 namespace livehd::physical {
 namespace {
@@ -45,15 +46,16 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     return fail("unsupported access routing-layer order");
   }
   const auto& cut_rule = tech.cut_layers.at(layers.cut);
-  if (!cut_rule.unsupported.empty() || !cut_rule.properties.empty() || cut_rule.spacing.empty()) {
+  if (cut_rule.spacing.empty() && cut_rule.qualified_spacing.empty() && !cut_rule.properties.contains("LEF58_SPACINGTABLE")
+      && !cut_rule.array_spacing && cut_rule.orthogonal_spacing.empty()) {
     return fail("unsupported " + layers.cut + " cut rules");
   }
-  std::string spacing_error;
-  const auto  cut_spacing_dbu = unqualified_cut_spacing(cut_rule, fp.dbu, &spacing_error);
-  if (!cut_spacing_dbu) {
-    return fail(spacing_error);
+  int64_t cut_spacing;
+  try {
+    cut_spacing = signal_cut_spacing(cut_rule, fp.dbu);
+  } catch (const std::exception&) {
+    return fail("unsupported " + layers.cut + " cut rules");
   }
-  const auto cut_spacing = *cut_spacing_dbu;
   const auto cut_reach   = std::max(cut_spacing, rules.obstruction_clearance(layers.cut));
   const auto clearance = rules.clearance(layers.escape);
   if (occupancy && !clearance) {
@@ -149,6 +151,11 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
       }
     }
   }
+  // Width of the pin through the access point, perpendicular to the lower
+  // layer direction. Keep both one-sided slices at a rectangle boundary.
+  const auto pin_width
+      = [&](double x, double y) { return pin_width_through(pin, tech.layers.at(layers.pin).direction == "HORIZONTAL", x, y); };
+  const bool has_width_map = tech.width_via_rules.contains(layers.cut);
   Floorplan via_frame;
   via_frame.dbu = fp.dbu;
   for (const auto& [name, via] : tech.vias) {
@@ -205,6 +212,15 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
       continue;
     }
     const int64_t half  = std::ceil(length / (2 * grid)) * grid;
+    const Shape   escape_landing{
+        layers.escape,
+        {-double(half), upper->rect.yl, double(half), upper->rect.yh}
+    };
+    const auto via_check = check_signal_via_intrinsics(tech, fp.dbu, shapes, {*lower, escape_landing});
+    if (!via_check.check.legal) {
+      ++out.rejected[via_check.check.reason];
+      continue;
+    }
     const auto    start = int64_t(std::ceil((bounds.xl - lower->rect.xl) / grid)) * grid;
     const auto    end   = int64_t(std::floor((bounds.xh - lower->rect.xh) / grid)) * grid;
     for (auto y : ys) {
@@ -219,6 +235,10 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
         ++out.examined;
         if (!rect_union_covers(lower->rect.translated(x, y), pin)) {
           ++out.rejected["lower landing outside pin union"];
+          continue;
+        }
+        if (has_width_map && !mapped_via(tech, layers.cut, pin_width(x, y) / fp.dbu, width / fp.dbu, false, name).value_or(true)) {
+          ++out.rejected["metal width via map"];
           continue;
         }
         Shape escape{

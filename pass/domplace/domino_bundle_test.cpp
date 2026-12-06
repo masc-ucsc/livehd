@@ -146,16 +146,15 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
   EXPECT_STREQ(doc["reference"]["inverter"]["name"].GetString(), "sky130_fd_sc_hd__inv_1");
   EXPECT_STREQ(doc["reference"]["registers"][0]["name"].GetString(), "sky130_fd_sc_hd__dfxtp_1");
 
-  // The 4-literal master is the exact 14-site example; sky130 pin access is
-  // reported as unverified, never as passed.
+  // The SKY130 templates have checked pin access on their compatible rows.
   const auto& masters = doc["masters"];
   ASSERT_EQ(masters.Size(), 2U);
   bool found = false;
   for (const auto& m : masters.GetArray()) {
     const auto& v = m["variants"][0];
     EXPECT_STREQ(v["halves"][0].GetString(), "horizontal");
-    EXPECT_FALSE(v["access_check"]["verified"].GetBool());
-    EXPECT_FALSE(v["access_check"]["ok"].GetBool());
+    EXPECT_TRUE(v["access_check"]["verified"].GetBool());
+    EXPECT_TRUE(v["access_check"]["ok"].GetBool());
     // The CLK load estimate: the register's CK input plus two clocked devices
     // at half an inverter input each.
     EXPECT_DOUBLE_EQ(v["pin_caps"]["clock_ff"].GetDouble(),
@@ -181,7 +180,7 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
   for (const auto& note : doc["diagnostics"].GetArray()) {
     unverified |= std::string_view(note.GetString()).starts_with("pin access unverified");
   }
-  EXPECT_TRUE(unverified);
+  EXPECT_FALSE(unverified);
   ASSERT_EQ(doc["instances"].Size(), 2U);
   EXPECT_STREQ(doc["instances"][1]["state"].GetString(), "r2");
 

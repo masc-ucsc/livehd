@@ -93,7 +93,7 @@ widths = {}
 for master in sidecar['masters']:
     for v in master['variants']:
         access = v['access_check']
-        assert not access['verified'] and access['unsupported'], (v['name'], access)
+        assert access['verified'] and access['ok'] and not access['unsupported'], (v['name'], access)
         assert v['width_dbu'] == -(-max(v['w_area_dbu'], v['w_pin_dbu']) // site) * site, v
         assert v['height_dbu'] == 2 * row_height, v
         slots.add(v['w_pin_dbu'] / (len(master['rails']) + 3))

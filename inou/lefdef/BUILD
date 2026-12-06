@@ -3,11 +3,11 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 cc_library(
     name = "inou_lefdef",
-    srcs = ["route_graph_store.cpp", "route_store.cpp", "physical.cpp", "placement_geometry.cpp", "mapped_graph.cpp", "routing_geometry.cpp", "routing_rules.cpp", "pin_access.cpp", "routing_occupancy.cpp", "routing_connectivity.cpp", "signal_via.cpp", "cut_rules.cpp", "tech_profile.cpp", "lef_writer.cpp", "row_access.cpp"],
-    hdrs = ["interval_occupancy.hpp", "route_store.hpp", "physical.hpp", "mapped_graph.hpp", "routing_geometry.hpp", "routing_rules.hpp", "pin_access.hpp", "routing_occupancy.hpp", "routing_connectivity.hpp", "signal_via.hpp", "cut_rules.hpp", "tech_profile.hpp", "lef_writer.hpp", "row_access.hpp"],
+    srcs = ["cell_edge_rules.cpp", "route_graph_store.cpp", "route_store.cpp", "physical.cpp", "placement_geometry.cpp", "mapped_graph.cpp", "routing_geometry.cpp", "routing_rules.cpp", "pin_access.cpp", "routing_occupancy.cpp", "routing_connectivity.cpp", "signal_via.cpp", "cut_rules.cpp", "tech_profile.cpp", "lef_writer.cpp", "row_access.cpp"],
+    hdrs = ["cell_edge_rules.hpp", "interval_occupancy.hpp", "route_store.hpp", "physical.hpp", "mapped_graph.hpp", "routing_geometry.hpp", "routing_rules.hpp", "pin_access.hpp", "routing_occupancy.hpp", "routing_connectivity.hpp", "signal_via.hpp", "cut_rules.hpp", "tech_profile.hpp", "lef_writer.hpp", "row_access.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":index_union_find", "//core", "//graph", "//third_party/misc/lef/lef", "//third_party/misc/def/def", "@rapidjson"],
+    deps = [":index_union_find", "//core", "//graph", "//third_party/misc/lef/lef", "//third_party/misc/def/def", "@rapidjson", "@zlib//:zlib"],
 )
 cc_library(
     name = "index_union_find",
@@ -31,7 +31,7 @@ cc_test(
     srcs = ["physical_test.cpp"],
     copts = COPTS,
     data = [":test_data"],
-    deps = [":inou_lefdef", "@googletest//:gtest_main"],
+    deps = [":inou_lefdef", "@googletest//:gtest_main", "@zlib//:zlib"],
 )
 
 cc_test(

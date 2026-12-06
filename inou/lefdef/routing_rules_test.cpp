@@ -25,6 +25,31 @@ Shape metal(double xl, double yl, double xh, double yh) {
   };
 }
 }  // namespace
+TEST(RoutingRules, EnclosedAreaMeasuresConnectedVoidsAndExcludesOpenChannels) {
+  std::vector<Rect> metal{
+      {0, 0, 10,  2},
+      {0, 8, 10, 10},
+      {0, 2,  2,  8},
+      {8, 2, 10,  8},
+      {2, 2,  5,  5}
+  };
+  EXPECT_TRUE(small_enclosed_areas(metal, 27).empty());
+  EXPECT_EQ(small_enclosed_areas(metal, 28),
+            (std::vector<Rect>{
+                {2, 2, 8, 8}
+  }));
+  metal[1].xh = 7;
+  EXPECT_TRUE(small_enclosed_areas(metal, 40).empty());
+  // A degenerate rectangle is no metal: it must not move the frame that tells a channel open to the right from a hole.
+  const std::vector<Rect> open{
+      {50, 3, 50,  4},
+      { 0, 0, 10,  2},
+      { 0, 8, 10, 10},
+      { 0, 2,  2,  8},
+      { 2, 2,  5,  5}
+  };
+  EXPECT_TRUE(small_enclosed_areas(open, 1000).empty());
+}
 TEST(RoutingRules, ObstructionLayerOverridesApplyOnlyToTheirShape) {
   auto       tech = technology();
   const auto wire = metal(0, 0, 100, 18);
@@ -43,6 +68,47 @@ TEST(RoutingRules, ObstructionLayerOverridesApplyOnlyToTheirShape) {
   EXPECT_FALSE(check_metal_spacing(tech, 1000, wire, obs).legal);
   obs.obstruction_rule = {Obstruction_rule::design_rule_width, .020};
   EXPECT_TRUE(check_metal_spacing(tech, 1000, wire, obs).legal);
+}
+TEST(RoutingRules, FinalRouteChecksPinSpacingWidthAndOwnership) {
+  auto tech = technology();
+  tech.layers.at("M2").rules.spacing.push_back({.04, {{.05, .10}}, {}});
+  auto& macro = tech.macros["inv"];
+  macro.width = macro.height = .12;
+  auto& shape                = macro.pins["A"].shapes.emplace_back(Shape{
+      "M2",
+      {0, 0, .10, .018}
+  });
+  shape.obstruction_rule     = {Obstruction_rule::design_rule_width, .06, false, 2, true};
+  Floorplan fp;
+  Ann_place location(0, 0, 120, 120);
+  location.status = Status::PLACED;
+  fp.components.push_back({"u", "inv", location});
+  fp.nets.push_back({"pin_net", {{"u", "A"}}});
+  fp.nets.push_back({"other"});
+  auto& wire            = fp.nets.back().wires.emplace_back();
+  auto& path            = wire.paths.emplace_back();
+  path.layer            = "M2";
+  const auto violations = [&](int y) {
+    path.steps = {
+        Route_point{  0, y},
+        Route_point{100, y}
+    };
+    int count = 0;
+    check_routed_pin_rules(tech, fp, [&](const Shape& offending, const std::string& net, const std::string& owner) {
+      EXPECT_EQ(offending.layer, "M2");
+      EXPECT_EQ(net, "other");
+      EXPECT_EQ(owner, "pin_net");
+      ++count;
+    });
+    return count;
+  };
+  EXPECT_EQ(violations(66), 1);  // 39 DBU clearance, 40 required for the effective width
+  EXPECT_EQ(violations(67), 0);
+  shape.obstruction_rule = {Obstruction_rule::spacing, 0, false, 2, true};
+  EXPECT_EQ(violations(27), 1);  // touching a different-net pin shorts it even with SPACING 0
+  EXPECT_EQ(violations(28), 0);
+  fp.nets.back().connections.swap(fp.nets.front().connections);
+  EXPECT_EQ(violations(20), 0);
 }
 TEST(RoutingRules, RectangleWidthAreaSizeAndManufacturingGrid) {
   auto tech = technology();

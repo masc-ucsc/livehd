@@ -28,16 +28,17 @@ sdc = root / 'dut.sdc'
 sdc.write_text('create_clock -name clk -period 3.6 [get_ports clk]\n'
                'set_input_delay -clock clk 0.1 [all_inputs]\n'
                'set_output_delay -clock clk 0.1 [all_outputs]\n')
+default_lefs = f'{data}/sky130hd.tlef,{data}/sky130hd.lef'
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
-        '--set', f'synth.liberty={data}/sky130hd.lib', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
+        '--set', f'synth.liberty={data}/sky130hd.lib',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
         # A coarse density grid and a short GP keep each run a few seconds; routing is what this test checks.
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80']
 
 
-def run(name, extra=(), success=True, emit=True):
+def run(name, extra=(), success=True, emit=True, lefs=default_lefs):
     result = root / (name + '.json')
-    command = base + list(extra) + ['--workdir', str(root / name), '--result-json', str(result)]
+    command = base + ['--set', f'synth.lef={lefs}'] + list(extra) + ['--workdir', str(root / name), '--result-json', str(result)]
     if emit:
         command += ['--emit-dir', f'def:{root / name}_def']
     p = subprocess.run(command, capture_output=True, text=True, timeout=180)
@@ -74,8 +75,18 @@ assert 'pass.place.restore' in warm['recipe'], warm['recipe']
 assert delivered == (root / 'routed_def/out.def').read_text() == Path(route['routed_def']).read_text()
 assert warm['qor']['place']['route'] == route
 
-# The clock stage (opt-in) routes the clock first, then the rest, completely.
-clock = run('clock_stage', ['--set', 'synth.route=true', '--set', 'synth.route.clock_stage=true'], emit=False)
+# Route the staged clock and signals with colored li1 ports in this library.
+colored_tech = root / 'colored.tlef'
+colored_cells = root / 'colored.lef'
+tech_text = (data / 'sky130hd.tlef').read_text().replace('VERSION 5.7', 'VERSION 5.8')
+cell_text = (data / 'sky130hd.lef').read_text().replace('VERSION 5.7', 'VERSION 5.8')
+tech_text, layers = re.subn(r'(LAYER li1\s+TYPE ROUTING ;)', r'\1\n  MASK 2 ;', tech_text)
+cell_text, rects = re.subn(r'(PORT\s+LAYER li1 ;\s+RECT) ', r'\1 MASK 2 ', cell_text)
+assert layers == 1 and rects > 0
+colored_tech.write_text(tech_text)
+colored_cells.write_text(cell_text)
+clock = run('clock_stage', ['--set', 'synth.route=true', '--set', 'synth.route.clock_stage=true'],
+            emit=False, lefs=f'{colored_tech},{colored_cells}')
 clock_route = clock['qor']['place']['route']
 assert clock_route['complete'] and clock_route['unrouted'] == 0 and clock_route['findings'] == 0, clock_route
 assert 'pass.route.clock.cells=' in str(clock['recipe']), clock['recipe']
@@ -106,7 +117,7 @@ for flag in ('false', '0'):
 # The GUI pauses before handing wished positions to the router, then shows the delivered placement.
 gui_log = root / 'gui.log'
 with gui_log.open('w') as log:
-    proc = subprocess.Popen(base + ['--set', 'synth.route=true', '--gui-interactive', '--gui-no-open',
+    proc = subprocess.Popen(base + ['--set', f'synth.lef={default_lefs}', '--set', 'synth.route=true', '--gui-interactive', '--gui-no-open',
                                     '--set', 'synth.place.gui.pause=true', '--workdir', str(root / 'gui'),
                                     '--result-json', str(root / 'gui.json')], stdout=log, stderr=log)
 try:

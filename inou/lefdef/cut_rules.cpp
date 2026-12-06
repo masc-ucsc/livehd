@@ -2,6 +2,7 @@
 #include "cut_rules.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <sstream>
@@ -41,6 +42,103 @@ double number(const std::string& s) {
   return v;
 }
 }  // namespace
+void read_width_via_rules(Technology& tech) {
+  tech.width_via_rules.clear();
+  const auto table = tech.library_rules.find("LEF58_METALWIDTHVIAMAP");
+  if (table == tech.library_rules.end()) {
+    return;
+  }
+  for (const auto& text : table->second) {
+    const auto words = lef58_tokens(text);
+    size_t     i     = 0;
+    const auto take  = [&](std::string_view token) {
+      if (i == words.size() || words[i] != token) {
+        return false;
+      }
+      ++i;
+      return true;
+    };
+    while (i < words.size()) {
+      if (!take("METALWIDTHVIAMAP")) {
+        throw std::invalid_argument("expected METALWIDTHVIAMAP");
+      }
+      const bool by_class = take("USEVIACUTCLASS");
+      do {
+        if (!take("VIA") || i + 3 >= words.size()) {
+          throw std::invalid_argument("incomplete METALWIDTHVIAMAP entry");
+        }
+        const auto&    layer = words[i++];
+        const double   w1 = number(words[i++]), w2 = number(words[i++]);
+        Width_via_rule rule{
+            {w1, w1},
+            {w2, w2},
+            {},
+            false,
+            by_class
+        };
+        // Four numbers give two ranges. A via name may begin with any character, so test for a whole number.
+        const auto numeric = [](const std::string& word) {
+          char* end = nullptr;
+          std::strtod(word.c_str(), &end);
+          return end != word.c_str() && *end == '\0';
+        };
+        if (numeric(words[i])) {
+          if (i + 2 >= words.size()) {
+            throw std::invalid_argument("incomplete METALWIDTHVIAMAP width range");
+          }
+          rule.below[1]  = w2;
+          rule.above     = {number(words[i]), number(words[i + 1])};
+          i             += 2;
+        }
+        rule.via = words[i++];
+        if (rule.via == ";" || rule.below[0] > rule.below[1] || rule.above[0] > rule.above[1]) {
+          throw std::invalid_argument("invalid METALWIDTHVIAMAP entry");
+        }
+        rule.pg_only = take("PGVIA");
+        tech.width_via_rules[layer].push_back(std::move(rule));
+      } while (!take(";"));
+    }
+  }
+}
+std::optional<bool> mapped_via(const Technology& tech, const std::string& cut, double below, double above, bool power,
+                               const std::string& via) {
+  const auto rules = tech.width_via_rules.find(cut);
+  if (rules == tech.width_via_rules.end()) {
+    return {};
+  }
+  const auto inside
+      = [](double width, const std::array<double, 2>& range) { return width >= range[0] - 1e-12 && width <= range[1] + 1e-12; };
+  std::optional<bool> match;
+  for (const auto& r : rules->second) {
+    if (r.pg_only != power || !inside(below, r.below) || !inside(above, r.above)) {
+      continue;
+    }
+    if (r.via == via) {
+      return true;
+    }
+    match = false;
+  }
+  return match;
+}
+double pin_width_through(std::span<const Rect> pin, bool horizontal, double x, double y) {
+  const double pos = horizontal ? x : y, across = horizontal ? y : x;
+  double       width = 0;
+  for (const bool before : {false, true}) {
+    std::vector<std::pair<double, double>> spans;
+    for (const auto& r : pin) {
+      const double lo = horizontal ? r.xl : r.yl, hi = horizontal ? r.xh : r.yh;
+      if (before ? lo < pos && pos <= hi : lo <= pos && pos < hi) {
+        spans.emplace_back(horizontal ? r.yl : r.xl, horizontal ? r.yh : r.xh);
+      }
+    }
+    for (const auto& [lo, hi] : merge_intervals(std::move(spans))) {
+      if (lo <= across && across <= hi) {
+        width = std::max(width, hi - lo);
+      }
+    }
+  }
+  return width;
+}
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer& cut, int64_t dbu, std::set<std::string>* single_cut) {
   std::map<std::string, std::array<int64_t, 2>> result;
   if (!cut.properties.contains("LEF58_CUTCLASS")) {
@@ -82,8 +180,7 @@ std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer& cut, 
   }
   return result;
 }
-// The ASAP7 tables use DEFAULT for every class pair. Parse and verify that
-// subset, including row sizes, rather than treating all LEF58 tables as scalar.
+// Compute a conservative scalar keepout from the class-pair matrix. A dash inherits DEFAULT.
 std::optional<int64_t> cut_table_spacing(const Cut_layer& cut, int64_t dbu,
                                          const std::map<std::string, std::array<int64_t, 2>>& classes) {
   if (!cut.properties.contains("LEF58_SPACINGTABLE")) {
@@ -109,9 +206,14 @@ std::optional<int64_t> cut_table_spacing(const Cut_layer& cut, int64_t dbu,
         throw std::invalid_argument("unsupported cut spacing table rows");
       }
       for (size_t col = 0; col < 2 * names.size(); ++col) {
-        if (i == w.size() || w[i++] != "-") {
-          throw std::invalid_argument("non-default cut spacing table entry is unsupported");
+        if (i == w.size()) {
+          throw std::invalid_argument("incomplete cut spacing table row");
         }
+        if (w[i] != "-") {
+          // A scalar cut keepout must cover either direction and every class pair.
+          maximum = std::max(maximum, exact_units(number(w[i]), dbu));
+        }
+        ++i;
       }
     }
     if (i + 1 != w.size() || w[i] != ";") {
@@ -126,7 +228,28 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
                                                    const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal,
                                                    const std::array<int64_t, 2>& extent, Cut_enclosure_policy policy) {
   std::vector<std::array<int64_t, 2>> result;
-  const auto& min_enc = cut.enclosure[above];
+  auto                                min_enc = cut.enclosure[above];
+  bool                                bounded = min_enc[0] > 0 || min_enc[1] > 0;
+  std::array<double, 2>               short_landing{};
+  for (const auto& enc : cut.qualified_enclosures) {
+    if ((!enc.side.empty() && enc.side != (above ? "ABOVE" : "BELOW"))
+        || (enc.width && std::min(extent[0], extent[1]) < rule_dbu(*enc.width, dbu))) {
+      continue;
+    }
+    const std::array<double, 2> need{std::min(enc.first, enc.second), std::max(enc.first, enc.second)};
+    if (enc.length && std::max(extent[0], extent[1]) < rule_dbu(*enc.length, dbu)) {
+      // LENGTH offers an alternative to landings long enough through the cut. A shorter landing cannot use it.
+      short_landing = {std::max(short_landing[0], need[0]), std::max(short_landing[1], need[1])};
+      continue;
+    }
+    // The single-landing query cannot prove an extra cut, so keep the enclosure when that exception is present.
+    bounded = true;
+    min_enc = {std::max(min_enc[0], need[0]), std::max(min_enc[1], need[1])};
+  }
+  if (!bounded) {
+    // No other rule covers this landing: its overhangs must not fall below the alternative it failed to qualify for.
+    min_enc = short_landing;
+  }
   const auto small = exact_units(min_enc[0], dbu), large = exact_units(min_enc[1], dbu);
   const std::array<int64_t, 2> classic = metal.direction == "HORIZONTAL" ? std::array{large, small} : std::array{small, large};
   if (!cut.properties.contains("LEF58_ENCLOSURE")) {
@@ -226,6 +349,26 @@ std::optional<int64_t> unqualified_cut_spacing(const Cut_layer& cut, int64_t dbu
   }
   return int64_t(spacing);
 }
+int64_t conditional_cut_spacing_bound(const Cut_layer& cut, int64_t dbu) {
+  int64_t bound = 0;
+  if (cut.array_spacing) {
+    bound = exact_units(cut.array_spacing->cut_spacing, dbu);
+    for (const auto& [count, spacing] : cut.array_spacing->cuts) {
+      bound = std::max(bound, exact_units(spacing, dbu));
+    }
+  }
+  // An edge gap of d also guarantees a centre distance of at least d. Where
+  // the scalar router cannot prove a qualifier false, reserve its full gap.
+  for (const auto& rule : cut.qualified_spacing) {
+    if (rule.other_layer.empty() && !rule.stack) {
+      bound = std::max(bound, exact_units(rule.distance, dbu));
+    }
+  }
+  for (const auto& [within, spacing] : cut.orthogonal_spacing) {
+    bound = std::max(bound, exact_units(spacing, dbu));
+  }
+  return bound;
+}
 int64_t signal_cut_spacing(const Cut_layer& cut, int64_t dbu) {
   const auto supported = [](const std::string& property) {
     return property == "LEF58_CUTCLASS" || property == "LEF58_SPACINGTABLE" || property == "LEF58_ENCLOSURE";
@@ -240,7 +383,7 @@ int64_t signal_cut_spacing(const Cut_layer& cut, int64_t dbu) {
       throw std::invalid_argument("unsupported signal cut property");
     }
   }
-  int64_t spacing = 0;
+  int64_t spacing = conditional_cut_spacing_bound(cut, dbu);
   for (auto value : cut.spacing) {
     spacing = std::max(spacing, exact_units(value, dbu));
   }

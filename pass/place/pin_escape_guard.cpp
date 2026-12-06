@@ -33,6 +33,11 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     throw std::invalid_argument("invalid pin escape cut clearance");
   }
   cut_clearance_ = *cut_spacing;
+  try {
+    cut_clearance_ = std::max(cut_clearance_, ph::signal_cut_spacing(cut->second, frame.dbu));
+  } catch (const std::invalid_argument&) {
+    // The enumerator refuses unknown rules. Its conservative reservation below covers that case.
+  }
   // Unknown control/supply access reserves a conservative local volume rather
   // than disappearing. Include via overhang and directional escape distance.
   std::map<std::string, double> via_reach;
@@ -77,7 +82,7 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     // Cut layers with properties: the signal-via cut spacing (scalar SPACING and supported LEF58 cut-class/table
     // spacing) bounds the reach when every property is supported; any unsupported one still fails closed (-1).
     bool supported = layer.unsupported.empty() && layer.properties.empty();
-    if (!supported) {
+    if (!supported || !layer.qualified_spacing.empty() || layer.array_spacing || !layer.orthogonal_spacing.empty()) {
       try {
         margin    = std::max(margin, via_reach[name] + double(ph::signal_cut_spacing(layer, frame.dbu)));
         supported = true;

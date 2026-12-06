@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
       }
     }
     const auto tech = ph::read_lef(lefs);
-    const auto fp   = ph::read_def_snapshot(definition);
+    const auto fp   = ph::read_def_snapshot(definition, &tech);
     if (fp.dbu != tech.dbu) {
       throw std::invalid_argument("LEF/DEF units differ");
     }
@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
     }
     std::array<Displacement, 4> displacements;
     if (!reference_def.empty()) {
-      const auto before = ph::read_def_snapshot(reference_def);
+      const auto before = ph::read_def_snapshot(reference_def, &tech);
       if (before.dbu != fp.dbu || fp.dbu <= 0 || before.design != fp.design) {
         throw std::invalid_argument("displacement comparison requires matching DEF design and units");
       }

@@ -18,8 +18,8 @@ int main(int argc, char** argv) {
   }
   try {
     const auto                        tech  = ph::read_lef({argv + 6, argv + argc});
-    auto                              frame = ph::read_def_snapshot(argv[1]);
-    const auto                        gp    = ph::read_def_snapshot(argv[2]);
+    auto                              frame = ph::read_def_snapshot(argv[1], &tech);
+    const auto                        gp    = ph::read_def_snapshot(argv[2], &tech);
     std::map<std::string, ph::Status> original;
     for (const auto& cell : gp.components) {
       original.emplace(cell.name, cell.place.status);

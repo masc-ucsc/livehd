@@ -64,6 +64,41 @@ TEST(PowerGridVias, GeneratedRailArrayAndWideStripeViaUseLefRules) {
   EXPECT_EQ(a.via.generated->cut_spacing, (std::array<int64_t, 2>{34, 34}));
   EXPECT_EQ(a.via.generated->enclosure, (std::array<int64_t, 4>{19, 0, 0, 0}));
 }
+TEST(PowerGridVias, PowerWidthMapRestrictsBothTheViaAndItsCutPattern) {
+  auto t         = technology();
+  t.vias["PG23"] = t.vias.at("VIA23");
+  t.width_via_rules["V2"].push_back({
+      {.018, .018},
+      { .03,  .05},
+      "PG23",
+      true,
+      false
+  });
+  auto a = make_pg_via(t,
+                       1000,
+                       {
+                           "M2",
+                           "M3",
+                           {12852, 18},
+                           {  120, 34},
+                           false,
+                           true
+  });
+  EXPECT_TRUE(a.via.name.starts_with("LHD_PG_PG23_"));
+  EXPECT_EQ(a.rows * a.columns, 1);
+  t.vias.erase("PG23");
+  EXPECT_THROW(make_pg_via(t,
+                           1000,
+                           {
+                               "M2",
+                               "M3",
+                               {12852, 18},
+                               {  120, 34},
+                               false,
+                               true
+  }),
+               Pg_via_no_fit);
+}
 TEST(PowerGridVias, FixedStackArraysRespectApplicableAsap7Enclosures) {
   const auto t = technology();
   auto       a = make_pg_via(t, 1000, {"M2", "M3", {12852, 18}, {120, 34}, false, true});
@@ -107,6 +142,35 @@ TEST(PowerGridVias, ClassicEnclosureUsesTheLandingDirectionAndCutSide) {
   EXPECT_EQ(ph::cut_enclosures(cut, 1000, {}, {150, 150}, true, t.layers.at("M3"), {480, 480}),
             (std::vector<std::array<int64_t, 2>>{{65, 65}}));
 }
+TEST(PowerGridVias, LengthQualifiedEnclosureBindsAShortLandingThatHasNoOtherRule) {
+  const auto    t = technology();
+  ph::Cut_layer cut;
+  cut.qualified_enclosures.push_back({"", .05, 0, {}, .7, {}});
+  using Enclosures = std::vector<std::array<int64_t, 2>>;
+  const std::map<std::string, std::array<int64_t, 2>> classes;
+  const std::array<int64_t, 2>                        size{150, 150};
+  const auto                                          landing
+      = [&](int64_t length) { return ph::cut_enclosures(cut, 1000, classes, size, false, t.layers.at("M2"), {length, 480}); };
+  // LENGTH is an alternative for a landing at least that long through the cut. Without any other rule a
+  // shorter landing may not fall to zero enclosure.
+  EXPECT_EQ(landing(800),
+            (Enclosures{
+                {50, 0}
+  }));
+  EXPECT_EQ(landing(480),
+            (Enclosures{
+                {50, 0}
+  }));
+  cut.enclosure[0] = {.02, .02};
+  EXPECT_EQ(landing(480),
+            (Enclosures{
+                {20, 20}
+  }));
+  EXPECT_EQ(landing(800),
+            (Enclosures{
+                {50, 20}
+  }));
+}
 TEST(PowerGridVias, FixedMacroContactKeepsMinimumEnclosureAndFitsCrossing) {
   const auto t = technology();
   auto       a = make_pg_via(t, 1000, {"M4", "M5", {58320, 96}, {120, 10000}, false, false, true, false});
@@ -123,6 +187,26 @@ TEST(PowerGridVias, RejectsUnsupportedTableAndUnbuildableRequests) {
   EXPECT_THROW(make_pg_via(t, 1000, {"M1", "M2", {1, 1}, {1, 1}}), std::invalid_argument);
   EXPECT_THROW(make_pg_via(t, 1000, {"M1", "M6", {100, 100}, {100, 100}}), std::invalid_argument);
   t.cut_layers["V4"].properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT .034 CUTCLASS cut cut .04 - ;"};
+  const auto            array                         = make_pg_via(t,
+                                                                    1000,
+                                                                    {
+                                                                        "M4",
+                                                                        "M5",
+                                                                        {120,    24},
+                                                                        {120, 12960},
+                                                                        true,
+                                                                        false
+  });
+  const auto            shapes                        = geometry(t, array);
+  std::vector<ph::Rect> cuts;
+  for (const auto& shape : shapes) {
+    if (shape.layer == "V4") {
+      cuts.push_back(shape.rect);
+    }
+  }
+  ASSERT_EQ(cuts.size(), 2u);
+  EXPECT_EQ(cuts[1].xl - cuts[0].xh, 40);
+  t.cut_layers["V4"].properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT .034 CUTCLASS cut cut .04 ;"};
   EXPECT_THROW(make_pg_via(t, 1000, {"M4", "M5", {120, 24}, {120, 12960}, true, false}), std::invalid_argument);
 }
 }  // namespace livehd::placement

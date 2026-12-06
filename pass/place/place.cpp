@@ -41,6 +41,7 @@
 #include "clock_model.hpp"
 #include "color_centroids.hpp"
 #include "core/diag.hpp"
+#include "core/file_utils.hpp"
 #include "core/job_manager.hpp"
 #include "core/process_group.hpp"
 #include "def_binding.hpp"
@@ -55,13 +56,13 @@
 #include "fp_repetition_graph.hpp"
 #include "graph_library_singleton.hpp"
 #include "growth_budget.hpp"
-#include "core/file_utils.hpp"
 #include "gui/gui_clock.hpp"
 #include "gui/gui_geometry.hpp"
 #include "gui/gui_gp_owner.hpp"
 #include "gui/gui_ipc.hpp"
 #include "gui/gui_native_wire.hpp"
 #include "gui/gui_wire.hpp"
+#include "inou/lefdef/cell_edge_rules.hpp"
 #ifdef __APPLE__
 #include <mach/mach.h>
 #else
@@ -290,6 +291,9 @@ double layer_min_spacing(const ph::Layer& layer) {
       best = std::min(best, table.spacing.front().front());
     }
   }
+  for (const auto& table : layer.rules.two_widths) {
+    best = std::min(best, table.spacing(layer.width, layer.width, 0));
+  }
   return std::isfinite(best) ? best : 0;
 }
 // The power-grid strategy macro.pdn follows: the named native power-grid profile, else the one the LEF matches;
@@ -352,6 +356,9 @@ std::pair<int64_t, int64_t> macro_metal_channel(const ph::Technology& tech, cons
           if (entry.range && rule.microns >= (*entry.range)[0] && rule.microns <= (*entry.range)[1]) {
             spacing = std::max(spacing, entry.distance);
           }
+        }
+        for (const auto& table : rules.two_widths) {
+          spacing = std::max(spacing, table.spacing(rule.microns, found->second.width, std::numeric_limits<double>::infinity()));
         }
         for (const auto& table : rules.parallel) {
           for (size_t i = 0; i < table.widths.size() && i < table.spacing.size(); ++i) {
@@ -8951,6 +8958,7 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, double 
                     double channel_y) {
   check_geometry(tech, fp, halo_x, halo_y, channel_x, channel_y);
   ph::check_implant_rules(tech, fp);
+  ph::Cell_edge_rules(tech, fp.dbu).check(fp);
 }
 namespace {
 void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double halo_x, double halo_y, double channel_x,
@@ -9270,6 +9278,7 @@ void check_placed_legality(const Result& result, const Options& options) {
 void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, const Options& requested) {
   check_geometry(tech, fp, requested);
   ph::check_implant_rules(tech, fp);
+  ph::Cell_edge_rules(tech, fp.dbu).check(fp);
 }
 namespace {
 void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, const Options& requested) {
@@ -9934,6 +9943,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         throw std::runtime_error("mapped cell/macro absent from LEF: " + name);
       }
       const auto& macro = it->second;
+      if (!macro.has_size) {
+        throw std::runtime_error("placed LEF macro has no SIZE: " + name);
+      }
       if (site_name.empty() && !macro.site.empty()) {
         site_name = macro.site;
       }

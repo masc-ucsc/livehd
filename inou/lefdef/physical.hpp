@@ -1,14 +1,15 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-#include <iosfwd>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iosfwd>
 #include <limits>
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -82,13 +83,19 @@ inline bool            integral_dbu(const Rect& r) {
 inline bool swaps_axes(Orientation o) {
   return o == Orientation::W || o == Orientation::E || o == Orientation::FW || o == Orientation::FE;
 }
-// Qualifier on a macro OBS LAYER statement. Distances stay in LEF microns
+// Qualifiers on PORT and OBS geometry. Distances stay in LEF microns
 // when the rectangle is transformed into placed DEF database units.
 struct Obstruction_rule {
   enum Kind { layer_default, spacing, design_rule_width } kind             = layer_default;
   double      microns                                                      = 0;
   bool        except_pg_net                                                = false;
   int         mask                                                         = 0;  // LEF mask number, zero for uncolored geometry
+  bool        pin_rule                                                     = false;  // Explicit PORT spacing or design rule width.
+  bool        has_spacing() const { return kind == spacing; }
+  double      spacing_dbu(int64_t dbu) const {
+    // Distinct conductors may never touch, even with explicit PIN SPACING 0.
+    return pin_rule ? std::max(1., rule_dbu(microns, dbu)) : rule_dbu(microns, dbu);
+  }
   friend bool operator==(const Obstruction_rule&, const Obstruction_rule&) = default;
 };
 struct Shape {
@@ -97,9 +104,53 @@ struct Shape {
   Obstruction_rule obstruction_rule{};
   friend bool operator==(const Shape&, const Shape&) = default;
 };
+// One source polygon may occupy several rectangular pieces in the physical model.
+// An empty vertex list identifies routing-only fringe pieces around a diagonal pin.
+struct Polygon_projection {
+  size_t                                 pieces;
+  std::vector<std::pair<double, double>> vertices;
+};
+using Polygon_projections = std::map<size_t, Polygon_projection>;
+struct Port {
+  size_t      first_shape;
+  std::string klass;
+};
+struct Antenna_value {
+  std::string keyword, layer;
+  double      value;
+  friend bool operator==(const Antenna_value&, const Antenna_value&) = default;
+};
 struct Pin {
   std::string        direction, use;
   std::vector<Shape> shapes;
+  std::vector<Port>                                 ports{};
+  std::string                                       shape{};
+  // An empty oxide key holds values that apply across all antenna models.
+  std::map<std::string, std::vector<Antenna_value>> antenna{};
+  bool                                              must_join_all_ports = false;
+  Polygon_projections                               polygons{};
+  bool                                              tristate = false;  // DIRECTION OUTPUT TRISTATE; direction reads "OUTPUT"
+  size_t                 port_count() const { return ports.empty() ? size_t(!shapes.empty()) : ports.size(); }
+  std::span<const Shape> port_shapes(size_t index) const {
+    if (ports.empty()) {
+      return shapes;
+    }
+    const auto begin = ports.at(index).first_shape;
+    const auto end   = index + 1 == ports.size() ? shapes.size() : ports.at(index + 1).first_shape;
+    if (begin > end || end > shapes.size()) {
+      throw std::invalid_argument("invalid LEF port shape range");
+    }
+    return std::span(shapes).subspan(begin, end - begin);
+  }
+  size_t                 access_count() const { return must_join_all_ports ? std::max<size_t>(1, port_count()) : 1; }
+  std::span<const Shape> access_shapes(size_t index) const {
+    return must_join_all_ports ? port_shapes(index) : std::span<const Shape>(shapes);
+  }
+};
+struct Lef_property {
+  std::string name, value;
+  char        type;
+  friend bool operator==(const Lef_property&, const Lef_property&) = default;
 };
 struct Macro {
   double                     width = 0, height = 0, origin_x = 0, origin_y = 0;
@@ -110,6 +161,24 @@ struct Macro {
   std::vector<Shape>         obstructions;
   std::set<std::string>      conservative_obstructions;
   std::set<std::string>      blocked_layers;  // OBS layers; routability uses conservative full-footprint blocking
+  bool                       fixed_mask = false, symmetry_r90 = false;
+  bool                       has_size = true;
+  std::string                eeq{}, leq{};
+  std::optional<std::string> base_class{};
+  std::vector<Lef_property>  properties{};
+  // Original zero-area OBS rectangles. Physical algorithms see a one-DBU enclosure on each degenerate axis.
+  std::map<size_t, Rect>     line_obstructions{};
+  Polygon_projections        obstruction_polygons{};
+  void                       for_each_shape(const auto& visit) const {
+    for (const auto& shape : obstructions) {
+      visit(shape);
+    }
+    for (const auto& [name, pin] : pins) {
+      for (const auto& shape : pin.shapes) {
+        visit(shape);
+      }
+    }
+  }
 };
 // Layers whose OBS block power/ground; signal-only OBS remain in blocked_layers.
 std::set<std::string> pg_obstruction_layers(const Macro& macro);
@@ -121,15 +190,22 @@ std::set<std::string> pg_obstruction_layers(const Macro& macro);
 inline bool soft_block(const Macro& m) { return m.klass == "BLOCK SOFT"; }
 // A non-CORE master that is not a soft block: the hard-macro placement rules apply.
 inline bool hard_macro(const Macro& m) { return !m.klass.starts_with("CORE") && !soft_block(m); }
-// A row orientation the master's LEF SYMMETRY permits: N always, FS with X,
-// FN with Y and S with both.
+// Legal row orientations for this footprint: N always, FS with X, FN with Y and S with both. R90 adds the
+// rotations of a square footprint (row packers retain the master dimensions) and never widens the others;
+// a mirrored rotation also needs X and Y, as in OpenROAD.
 inline bool orientation_allowed(const Macro& m, Orientation o) {
+  if (swaps_axes(o)) {
+    const bool mirrored = o == Orientation::FW || o == Orientation::FE;
+    return m.symmetry_r90 && m.width == m.height && (!mirrored || (m.symmetry_x && m.symmetry_y));
+  }
   return o == Orientation::N || (o == Orientation::FS && m.symmetry_x) || (o == Orientation::FN && m.symmetry_y)
          || (o == Orientation::S && m.symmetry_x && m.symmetry_y);
 }
 struct Site {
   double width = 0, height = 0;
-  bool   symmetry_x = false;
+  bool                                             symmetry_x = false, symmetry_y = false, symmetry_r90 = false;
+  std::string                                      klass{};
+  std::vector<std::pair<std::string, Orientation>> row_pattern{};
 };
 // LEF dimensions remain in microns. A via may be present for placement/import
 // even when its geometry cannot yet be used by the native routing oracle.
@@ -138,6 +214,11 @@ struct Lef_via {
   double                resistance = 0;
   bool                  is_default = false;
   std::set<std::string> unsupported;
+  bool                                     top_of_stack = false;
+  std::string                              foreign_name{};
+  std::optional<std::pair<double, double>> foreign_origin{};
+  std::optional<Orientation>               foreign_orientation{};
+  std::map<std::string, std::string>       properties{};
   friend bool           operator==(const Lef_via&, const Lef_via&) = default;
 };
 struct Via_rule_layer {
@@ -154,6 +235,28 @@ struct Via_rule {
   std::set<std::string>       unsupported;
   friend bool                 operator==(const Via_rule&, const Via_rule&) = default;
 };
+struct Cut_enclosure {
+  std::string           side;
+  double                first, second;
+  std::optional<double> width, length, except_extra_cut;
+  friend bool           operator==(const Cut_enclosure&, const Cut_enclosure&) = default;
+};
+struct Array_spacing {
+  bool                                long_array;
+  double                              cut_spacing;
+  std::optional<double>               width{};
+  std::vector<std::pair<int, double>> cuts{};
+  friend bool                         operator==(const Array_spacing&, const Array_spacing&) = default;
+};
+struct Cut_spacing {
+  double                                distance = 0;
+  std::string                           other_layer;
+  std::optional<double>                 area;
+  std::optional<std::pair<int, double>> adjacent;  // cut count, within distance
+  bool                                  center_to_center = false, stack = false, parallel_overlap = false;
+  bool                                  same_net = false, pg_only = false, except_same_pg = false;
+  friend bool                           operator==(const Cut_spacing&, const Cut_spacing&) = default;
+};
 struct Cut_layer {
   double                                          width = 0;
   std::vector<double>                             spacing;  // unqualified edge-to-edge distances only
@@ -162,6 +265,10 @@ struct Cut_layer {
   // Minimum short/long overhang in microns, below then above the cut.
   std::array<std::array<double, 2>, 2>             enclosure{};
   double                                           resistance = 0;  // LAYER RESISTANCE: ohms per cut, 0 when absent
+  std::vector<Cut_enclosure>                       qualified_enclosures{};
+  std::vector<std::pair<double, double>>           orthogonal_spacing{};
+  std::optional<Array_spacing>                     array_spacing{};
+  std::vector<Cut_spacing>                         qualified_spacing{};
   friend bool                                     operator==(const Cut_layer&, const Cut_layer&) = default;
 };
 struct Eol_spacing {
@@ -169,14 +276,38 @@ struct Eol_spacing {
   std::optional<std::array<double, 2>> parallel_edge;  // spacing, within
   bool                                 two_edges = false;
 };
+struct Wrong_direction_spacing {
+  std::optional<double> non_eol_width, prl, length;
+};
 struct Metal_spacing {
   double                               distance = 0;
   std::optional<std::array<double, 2>> range;
   std::optional<Eol_spacing>           eol;
+  std::optional<Wrong_direction_spacing> wrong_direction{};
 };
 struct Parallel_spacing {
   std::vector<double>              widths, lengths;
   std::vector<std::vector<double>> spacing;  // indexed by width, then parallel run length
+  bool                             same_mask = false, wrong_direction = false;
+};
+// Both wires select their own row using width and parallel run length.
+struct Two_widths_spacing {
+  struct Row {
+    double              width, prl;
+    std::vector<double> spacing;
+  };
+  std::vector<Row> rows;
+  double           spacing(double a, double b, double run) const {
+    const auto index = [&](double width) {
+      for (size_t i = rows.size(); i-- > 1;) {
+        if (width > rows[i].width + 1e-12 && run + 1e-12 >= rows[i].prl) {
+          return i;
+        }
+      }
+      return size_t{0};
+    };
+    return rows.at(index(a)).spacing.at(index(b));
+  }
 };
 struct Min_step {
   double                distance = 0;
@@ -185,18 +316,31 @@ struct Min_step {
   std::optional<int>    max_edges;
   bool                  same_corners = false;
 };
+struct Minimum_cut {
+  int                                      cuts;
+  double                                   width;
+  std::string                              connection{};
+  std::optional<double>                    within{};
+  std::optional<std::pair<double, double>> length_within{};
+};
 struct Metal_rules {
   bool                                            loaded = false;  // false for synthetic layers without a technology rule model
   double                                          area   = 0;
-  std::optional<double>                           min_width, max_width;
+  std::optional<double>                                 min_width, max_width, wrong_way_min_width;
   std::vector<Metal_spacing>                      spacing;
   std::vector<Parallel_spacing>                   parallel;
+  std::vector<Two_widths_spacing>                       two_widths{};
   std::vector<std::array<double, 2>>              min_size;
   std::vector<Min_step>                           min_step;
+  std::vector<Minimum_cut>                              minimum_cut{};
+  std::vector<std::pair<double, std::optional<double>>> min_enclosed_area{};
+  std::optional<std::array<double, 3>>                  protrusion{};
+  std::vector<std::array<double, 3>>                    influence{};  // width, within, spacing
   // Preserve extension text for technology-specific parsing. Until interpreted,
   // its PROPERTY entry remains unsupported and the routing oracle must reject it.
   std::map<std::string, std::vector<std::string>> properties;
   std::set<std::string>                           unsupported;
+  std::map<std::string, std::vector<std::string>>       modeled_properties{};
 };
 struct Layer {
   double      width = 0, resistance = 0, capacitance = 0, edge_cap = 0;
@@ -205,6 +349,7 @@ struct Layer {
   double      offset_x = 0, offset_y = 0;
   bool        has_offset = false;
   Metal_rules rules{};
+  std::optional<double> thickness{}, wire_extension{};
 };
 // Nominal wire width in DBU when it is a positive even integer within the
 // signed 32-bit range, so that centerline paths have integral edges.
@@ -225,6 +370,34 @@ inline bool spacing_conflict(const Rect& a, const Rect& b, double spacing, Clear
   return dx < spacing && dy < spacing && (measure == Clearance_measure::max_xy || dx * dx + dy * dy < spacing * spacing);
 }
 // LEF geometry is in microns; graph/DEF positions are integer DBU.
+struct Same_net_spacing {
+  std::string first, second;
+  double      spacing;
+  bool        stack;
+  friend bool operator==(const Same_net_spacing&, const Same_net_spacing&) = default;
+};
+struct Lef_ndr_layer {
+  std::optional<double> width, spacing, wire_extension, resistance, capacitance, edge_cap, diagonal_width;
+  friend bool           operator==(const Lef_ndr_layer&, const Lef_ndr_layer&) = default;
+};
+struct Lef_ndr {
+  bool                                 hard = false;
+  std::map<std::string, Lef_ndr_layer> layers;
+  std::vector<std::string>             vias, use_vias, use_via_rules;
+  std::map<std::string, int>           min_cuts;
+  std::vector<Same_net_spacing>        same_net;
+  friend bool                          operator==(const Lef_ndr&, const Lef_ndr&) = default;
+};
+struct Layer_antenna {
+  bool                          area_diffuse_only = false, side_diffuse_only = false, cumulative_routing_plus_cut = false;
+  std::map<std::string, double> factors;
+  std::map<std::string, std::vector<std::pair<double, double>>> curves;
+};
+struct Width_via_rule {
+  std::array<double, 2> below, above;  // inclusive width ranges in microns
+  std::string           via;
+  bool                  pg_only, use_cut_class;
+};
 struct Technology {
   int64_t                          dbu = 1000;
   std::map<std::string, Site>      sites;
@@ -239,6 +412,18 @@ struct Technology {
   std::set<std::string>                overlap_layers;
   bool                                 use_min_spacing_obs = true;
   Clearance_measure                    clearance_measure   = Clearance_measure::euclidean;
+  std::map<std::string, Lef_ndr>                                         nondefault_rules{};
+  std::vector<Same_net_spacing>                                          same_net_spacing{};
+  std::map<std::string, int>                                             layer_masks{};
+  std::map<std::string, std::string>                                     layer_types{};
+  std::map<std::string, std::map<std::string, Layer_antenna>>            layer_antenna{};
+  // Properties on non-signal layers, including IMPLANT and MASTERSLICE.
+  std::map<std::string, std::map<std::string, std::vector<std::string>>> other_layer_properties{};
+  double                                                                 lef_version = 5.8;
+  bool        use_min_spacing_pin = false, case_sensitive = true, no_wire_extension_at_pin = false;
+  std::string bus_bits = "[]", divider = "/";
+  std::map<std::string, std::vector<std::string>>    library_rules{};
+  std::map<std::string, std::vector<Width_via_rule>> width_via_rules{};  // indexed by cut layer
 };
 // Resolve the library-wide default when using a macro obstruction for DRC.
 Obstruction_rule       effective_obs_rule(const Technology&, const Shape&);
@@ -407,6 +592,7 @@ struct Snapshot_ndr {
     std::map<std::string, int64_t> layers;
     friend bool operator==(const Spacing&, const Spacing&) = default;
   };
+  std::set<std::string>                           library_rules{};  // Rule definitions supplied by LEF, referenced from this DEF.
   std::map<std::string, Spacing> spacing;
   std::map<std::string, std::string, std::less<>> net_rules;
   friend bool operator==(const Snapshot_ndr&, const Snapshot_ndr&) = default;
@@ -434,7 +620,7 @@ struct Floorplan {
 };
 Technology                       read_lef(const std::vector<std::string>& paths);
 Floorplan                        read_def(const std::string& path);
-Floorplan                        read_def_snapshot(const std::string& path);
+Floorplan                        read_def_snapshot(const std::string& path, const Technology* = nullptr);
 void                             write_def(const Floorplan& floorplan, const std::string& path);
 // The same text on a stream: a stage that hands the frame on in memory still serializes it once, for the DEF it delivers.
 void                             write_def(const Floorplan& floorplan, std::ostream& out);

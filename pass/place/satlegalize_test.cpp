@@ -363,6 +363,15 @@ TEST(Satlegalize, SupplyPinsBlockCorridorsWithoutObsAndBeyondCellBody) {
   macro.pins["VSS"].shapes.front().layer = "M2";
   EXPECT_FALSE(satlegalize_obstructs(f.tech, cell, cell.place, corridor, f.fp.dbu));
 }
+TEST(Satlegalize, OverhangingPinMetalKeepsNoMarginWithoutAPortSpacing) {
+  Fixture f;
+  auto&   macro     = f.tech.macros.at("cell");
+  // A supply rail shared with the neighbouring row overhangs the footprint by design.
+  macro.pins["VDD"] = {"INOUT", "POWER", {{"M1", {0, 1.9, 2, 2.1}}}};
+  EXPECT_EQ(satlegalize_obstruction_margins(f.tech, f.fp).front(), 0);
+  macro.pins["VDD"].shapes.front().obstruction_rule = {physical::Obstruction_rule::spacing, 0.3, false, 0, true};
+  EXPECT_EQ(satlegalize_obstruction_margins(f.tech, f.fp).front(), 40);
+}
 TEST(Satlegalize, ObstructionSpacingExtendsBeyondCellBoundary) {
   Fixture     f;
   auto&       macro  = f.tech.macros.at("cell");

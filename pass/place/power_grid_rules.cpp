@@ -28,6 +28,9 @@ double pg_layer_spacing(const ph::Layer& layer, double width) {
       best = std::max(best, *std::max_element(table.spacing[row].begin(), table.spacing[row].end()));
     }
   }
+  for (const auto& table : layer.rules.two_widths) {
+    best = std::max(best, table.spacing(width, width, std::numeric_limits<double>::infinity()));
+  }
   return best;
 }
 double pg_feeder_spacing(const ph::Layer& layer, const ph::Pg_stripe& stripe) {

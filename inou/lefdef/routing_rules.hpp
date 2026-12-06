@@ -19,11 +19,19 @@ inline double min_area_half_length(double width, double area, double grid) {
 // integer DEF DBU. These checks do not certify a net: connectivity, vias, track
 // access and the union of touching same-net shapes are separate obligations.
 // Unsupported rules fail closed, including extension properties not yet modeled.
+// Compile LEF58 statements that feed the same native rule model as classic LEF.
+bool       compile_lef58_metal_property(Metal_rules&, const std::string& name, const std::string& value);
 Rule_check check_metal_rectangle(const Technology&, int64_t dbu, const Shape&);
 // Check spacing between two different-net metal rectangles on the same layer.
 // Rules conditional on context use a conservative upper bound when checking
 // only this pair (e.g. EOL parallel-edge conditions).
 Rule_check check_metal_spacing(const Technology&, int64_t dbu, const Shape&, const Shape&);
+// Check routed wires and via pieces against explicit LEF PORT spacing/width overrides
+// at their final placements. The callback receives the routed net and the pin's net.
+void       check_routed_pin_rules(const Technology&, const Floorplan&,
+                                  const std::function<void(const Shape&, const std::string&, const std::string&)>& violation);
+// Bounding boxes of holes strictly smaller than the given area in a single net/layer's rectangle union (DBU squared).
+std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double minimum);
 // Exact geometric coverage for an explicit contour context. Query and all
 // same-layer context rectangles must be nonempty integral DBU rectangles; an
 // empty context fails. Other layers are ignored. This does not prove ownership,

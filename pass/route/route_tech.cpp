@@ -7,6 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/tech_profile.hpp"
 
 namespace ph = livehd::physical;
@@ -153,10 +154,16 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
       throw std::runtime_error("routing layer " + name + " needs an even default width in database units");
     }
     ly.pitch = at(ly.horiz ? layer.pitch_y : layer.pitch_x);
+    if (ly.pitch <= 0 || (layer.direction != "HORIZONTAL" && layer.direction != "VERTICAL")) {
+      throw std::runtime_error("routing layer " + name + " needs a positive PITCH and a preferred DIRECTION");
+    }
+    if (rules.min_width && ly.w < up(*rules.min_width)) {
+      throw std::runtime_error("routing layer " + name + " default wire is narrower than MINWIDTH");
+    }
     // Ordinary spacing of default-width wires.
     double spacing = 0;
     for (const auto& s : rules.spacing) {
-      if (!s.range && !s.eol && s.distance > 0) {
+      if (!s.range && !s.eol && !s.wrong_direction && s.distance > 0) {
         spacing = spacing == 0 ? s.distance : std::min(spacing, s.distance);
       }
     }
@@ -164,12 +171,21 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
         && !rules.parallel.front().spacing.front().empty()) {
       spacing = rules.parallel.front().spacing.front().front();
     }
+    for (const auto& table : rules.two_widths) {
+      spacing = std::max(spacing, table.spacing(layer.width, layer.width, std::numeric_limits<double>::infinity()));
+    }
     ly.spacing = spacing > 0 ? up(spacing) : ly.w;
     // Ends on one track: the largest of the ordinary spacing, an end-of-line spacing, an end-to-end spacing and the
     // forward reach of an end-of-line keep-out.
     double e2e = spacing;
     for (const auto& s : rules.spacing) {
       if (s.eol) {
+        e2e = std::max(e2e, s.distance);
+      }
+      // Wire ends are wrong-direction edges that face each other along a track. NONEOL exempts ends narrower than
+      // its width, PRL those no longer than its run.
+      if (s.wrong_direction && layer.width >= s.wrong_direction->non_eol_width.value_or(0)
+          && layer.width > s.wrong_direction->prl.value_or(0)) {
         e2e = std::max(e2e, s.distance);
       }
     }
@@ -224,6 +240,17 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
         }
       }
     }
+    // The track search only knows the wider wire at this point. Bound both indices and every PRL up to that width.
+    for (const auto& table : rules.two_widths) {
+      double most = 0;
+      for (size_t i = 0; i < table.rows.size(); ++i) {
+        for (size_t j = 0; j <= i; ++j) {
+          most = std::max({most, table.rows[i].spacing[j], table.rows[j].spacing[i]});
+        }
+        ly.width_spacing.emplace_back(i == 0 ? 0 : at(table.rows[i].width) + 1, up(most));
+      }
+      wide = std::max(wide, most);
+    }
     std::sort(ly.width_spacing.begin(), ly.width_spacing.end());
     // One table whose spacing depends on the parallel run: keep it whole (see Tech_layer::prl_len).
     if (rules.parallel.size() == 1 && rules.parallel.front().lengths.size() > 1) {
@@ -265,7 +292,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
     std::optional<Tech_cut> best;
     double                  best_score = 0;
     for (const auto& [name, via] : tech.vias) {
-      if (!via.is_default || !via.unsupported.empty()) {
+      if (!via.unsupported.empty() || (!via.is_default && tech.width_via_rules.empty())) {
         continue;
       }
       std::optional<ph::Rect> lo, hi, cut;
@@ -287,6 +314,10 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
         slot = s.rect;
       }
       if (!plain || !lo || !hi || !cut) {
+        continue;
+      }
+      if (!ph::mapped_via(tech, cut_layer, tech.layers.at(lower).width, tech.layers.at(upper).width, false, name)
+               .value_or(via.is_default)) {
         continue;
       }
       const double score = (lower_h ? std::max(-lo->yl, lo->yh) : std::max(-lo->xl, lo->xh))
@@ -313,24 +344,25 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
       best_score  = score;
     }
     if (!best) {
-      throw std::runtime_error("the technology LEF has no default single-cut via between " + lower + " and " + upper);
+      throw std::runtime_error("the technology LEF has no eligible single-cut via between " + lower + " and " + upper);
     }
     const auto& rule  = tech.cut_layers.at(best->name);
     double      space = 0;
     for (double v : rule.spacing) {
       space = std::max(space, v);
     }
-    if (const auto it = rule.properties.find("LEF58_SPACINGTABLE"); it != rule.properties.end()) {
-      for (const auto& text : it->second) {
-        const auto w = words(text);
-        for (size_t i = 0; i + 1 < w.size(); ++i) {
-          if (w[i] == "DEFAULT") {
-            space = std::max(space, number(w[i + 1]).value_or(0));
-          }
-        }
-      }
+    std::optional<int64_t> table;
+    int64_t                conditional = 0;
+    try {
+      table       = ph::cut_table_spacing(rule, dbu, ph::cut_classes(rule, dbu));
+      conditional = ph::conditional_cut_spacing_bound(rule, dbu);
+    } catch (const std::invalid_argument& e) {
+      throw std::runtime_error("cut layer " + best->name + " has an unsupported spacing rule: " + e.what());
     }
-    best->space = space > 0 ? up(space) : 2 * std::max(best->hx, best->hy);
+    best->space = std::max({up(space), static_cast<int>(table.value_or(0)), static_cast<int>(conditional)});
+    if (best->space == 0) {
+      best->space = 2 * std::max(best->hx, best->hy);
+    }
     out.cuts.push_back(std::move(*best));
   }
   // What the vias add to a wire: their metal along it (the wire runs that far past the via centre) and beside it.

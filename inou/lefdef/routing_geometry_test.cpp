@@ -304,7 +304,7 @@ TEST(RoutingGeometry, SpecialWidthsAndInvalidGeometry) {
   bad.vias[0].generated->row_col = {1000000, 1000000};
   EXPECT_THROW(via_geometry(technology(), bad, {"array12"}), std::runtime_error);
   auto tech = technology();
-  tech.vias["VIA12"].unsupported.insert("MASK");
+  tech.vias["VIA12"].unsupported.insert("FOREIGN");
   EXPECT_THROW(via_geometry(tech, fp, {"VIA12"}), std::runtime_error);
   EXPECT_THROW(via_geometry(technology(), fp, {"missing"}), std::runtime_error);
 }

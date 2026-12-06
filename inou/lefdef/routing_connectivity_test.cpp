@@ -57,6 +57,55 @@ TEST(RoutingConnectivity, TwoPlacementsOfOneViaInTheSamePath) {
   EXPECT_EQ(open.components, 2U);
 }
 
+TEST(RoutingConnectivity, MustJoinAllPortsRequiresAnExternalConnectionToEachPort) {
+  Fixture f;
+  auto&   pin = f.tech.macros.at("cell").pins.at("A");
+  pin.shapes.push_back({
+      "M1",
+      {.09, .15, .11, .17}
+  });
+  pin.ports = {
+      {0, {}},
+      {1, {}}
+  };
+  EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
+  pin.must_join_all_ports = true;
+  EXPECT_EQ(check_route_connectivity(f.tech, f.fp, f.net).components, 3u);
+  auto& paths = f.net.wires.front().paths;
+  for (int x : {100, 1100}) {
+    paths.push_back({
+        "M1",
+        {},
+        {},
+        {Route_point{x, 100, 0}, Route_point{x, 160, 0}}
+    });
+  }
+  EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
+}
+TEST(RoutingConnectivity, SingleConnectionNeedsARouteOnlyToJoinKnownPorts) {
+  Fixture f;
+  auto&   pin = f.tech.macros.at("cell").pins.at("A");
+  pin.shapes.push_back({
+      "M1",
+      {.09, .15, .11, .17}
+  });
+  pin.ports = {
+      {0, {}},
+      {1, {}}
+  };
+  pin.must_join_all_ports = true;
+  const Route_components cells(f.fp);
+  Net                    net;
+  net.connections = {
+      {"a", "A"}
+  };
+  EXPECT_TRUE(cells.needs_route(f.tech, net));
+  // A pin or master the library does not define has nothing to join; it must not throw.
+  net.connections.front().pin = "missing";
+  EXPECT_FALSE(cells.needs_route(f.tech, net));
+  f.tech.macros.erase("cell");
+  EXPECT_FALSE(cells.needs_route(f.tech, net));
+}
 TEST(RoutingConnectivity, FullTraceAndBrokenWireOrVia) {
   Fixture f;
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);

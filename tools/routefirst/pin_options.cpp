@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
   }
   try {
     const auto                                            tech     = ph::read_lef({argv + first + 2, argv + argc});
-    const auto                                            fp       = ph::read_def_snapshot(argv[first]);
+    const auto                                            fp       = ph::read_def_snapshot(argv[first], &tech);
     const auto&                                           policy   = ph::tech_profile("asap7").route;
     const auto                                            occupied = ph::routing_occupancy(tech, fp, fp.dbu);
     const ph::Signal_metal_rules                          rules(tech, fp);

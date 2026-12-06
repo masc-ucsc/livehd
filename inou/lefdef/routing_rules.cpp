@@ -8,7 +8,9 @@
 #include <tuple>
 
 #include "cut_rules.hpp"
+#include "index_union_find.hpp"
 #include "routing_geometry.hpp"
+#include "routing_occupancy.hpp"
 
 namespace livehd::physical {
 namespace {
@@ -36,7 +38,30 @@ Rule_check supported(const Technology& tech, int64_t dbu, const Shape& shape) {
   return {true, {}};
 }
 double width(const Rect& r) { return std::min(r.xh - r.xl, r.yh - r.yl); }
+bool   wrong_way(const Rect& r, const std::string& direction) {
+  return direction == "HORIZONTAL" ? r.xh - r.xl < r.yh - r.yl : direction == "VERTICAL" && r.xh - r.xl > r.yh - r.yl;
+}
 bool   number(double x) { return std::isfinite(x) && x >= 0; }
+// LEF58 wrong-direction spacing separates edges perpendicular to the preferred direction, wire ends included.
+// Two such edges conflict when they face each other with a projection longer than PRL (zero when absent).
+// NONEOL exempts a pair in which either edge is shorter than its width.
+bool wrong_direction_conflict(const Metal_spacing& rule, const std::string& direction, const Rect& a, const Rect& b, int64_t dbu) {
+  const bool horizontal = direction == "HORIZONTAL";
+  if (!horizontal && direction != "VERTICAL") {
+    return false;
+  }
+  const auto&  wrong   = *rule.wrong_direction;
+  const double gap     = horizontal ? std::max(a.xl - b.xh, b.xl - a.xh) : std::max(a.yl - b.yh, b.yl - a.yh);
+  const double overlap = horizontal ? std::min(a.yh, b.yh) - std::max(a.yl, b.yl) : std::min(a.xh, b.xh) - std::max(a.xl, b.xl);
+  const double edge_a = horizontal ? a.yh - a.yl : a.xh - a.xl, edge_b = horizontal ? b.yh - b.yl : b.xh - b.xl;
+  if (gap < 0 || overlap < 0 || overlap <= wrong.prl.value_or(0) * dbu + 1e-9) {
+    return false;
+  }
+  if (wrong.non_eol_width && std::min(edge_a, edge_b) < rule_dbu(*wrong.non_eol_width, dbu)) {
+    return false;
+  }
+  return gap < rule_dbu(rule.distance, dbu);
+}
 }  // namespace
 Rule_check check_metal_rectangle(const Technology& tech, int64_t dbu, const Shape& shape) {
   auto result = supported(tech, dbu, shape);
@@ -53,6 +78,9 @@ Rule_check check_metal_rectangle(const Technology& tech, int64_t dbu, const Shap
   }
   if (w < rule_dbu(minimum, dbu)) {
     return reject("minimum width");
+  }
+  if (r.wrong_way_min_width && wrong_way(shape.rect, layer.direction) && w < rule_dbu(*r.wrong_way_min_width, dbu)) {
+    return reject("LEF58 wrong-direction minimum width");
   }
   if (r.max_width && w > std::floor(*r.max_width * dbu + 1e-9)) {
     return reject("maximum width");
@@ -98,11 +126,11 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
   }
   const auto& r  = tech.layers.at(a.layer).rules;
 
-  if (a.obstruction_rule.kind == Obstruction_rule::spacing || b.obstruction_rule.kind == Obstruction_rule::spacing) {
+  if (a.obstruction_rule.has_spacing() || b.obstruction_rule.has_spacing()) {
     double required = 0;
     for (const auto* shape : {&a, &b}) {
-      if (shape->obstruction_rule.kind == Obstruction_rule::spacing) {
-        required = std::max(required, rule_dbu(shape->obstruction_rule.microns, dbu));
+      if (shape->obstruction_rule.has_spacing()) {
+        required = std::max(required, shape->obstruction_rule.spacing_dbu(dbu));
       }
     }
     if (spacing_conflict(a.rect, b.rect, required, tech.clearance_measure)) {
@@ -125,6 +153,16 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
     if (!number(rule.distance)) {
       return reject("invalid spacing rule");
     }
+    if (const auto& direction = tech.layers.at(a.layer).direction;
+        rule.wrong_direction && !wrong_way(a.rect, direction) && !wrong_way(b.rect, direction)) {
+      // Preferred-direction wires still present wrong-direction edges at their ends.
+      if (wrong_direction_conflict(rule, direction, a.rect, b.rect, dbu)) {
+        return reject("LEF58 wrong-direction spacing");
+      }
+      continue;
+    }
+    // With only two rectangles the edge and run qualifiers can be ambiguous
+    // after a same-net merge. Use the wrong-way spacing throughout that pair.
     if (rule.range) {
       const auto& range = *rule.range;
       if (!number(range[0]) || !number(range[1]) || range[0] > range[1]) {
@@ -156,6 +194,14 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
     }
   }
   for (const auto& table : r.parallel) {
+    if (table.same_mask && a.obstruction_rule.mask && b.obstruction_rule.mask
+        && a.obstruction_rule.mask != b.obstruction_rule.mask) {
+      continue;
+    }
+    if (table.wrong_direction && !wrong_way(a.rect, tech.layers.at(a.layer).direction)
+        && !wrong_way(b.rect, tech.layers.at(b.layer).direction)) {
+      continue;
+    }
     if (table.widths.empty() || table.lengths.empty() || table.spacing.size() != table.widths.size()
         || !std::is_sorted(table.widths.begin(), table.widths.end())
         || !std::is_sorted(table.lengths.begin(), table.lengths.end())) {
@@ -166,7 +212,7 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
         return reject("invalid parallel-run spacing row");
       }
       for (size_t j = 0; j < table.lengths.size(); ++j) {
-        if (!number(table.lengths[j]) || !number(table.spacing[i][j])) {
+        if (!std::isfinite(table.lengths[j]) || !number(table.spacing[i][j])) {
           return reject("invalid parallel-run spacing value");
         }
         // Include the first entry even below its threshold; higher entries
@@ -177,7 +223,10 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
       }
     }
   }
-  if (r.spacing.empty() && r.parallel.empty()) {
+  for (const auto& table : r.two_widths) {
+    required = std::max(required, rule_dbu(table.spacing(rule_width(a) / dbu, rule_width(b) / dbu, std::max(0., run) / dbu), dbu));
+  }
+  if (r.spacing.empty() && r.parallel.empty() && r.two_widths.empty()) {
     return reject("missing metal spacing rule");
   }
   if (spacing_conflict(a.rect, b.rect, required, tech.clearance_measure)) {
@@ -316,14 +365,15 @@ public:
       throw std::invalid_argument("expected " + word);
     }
   }
-  double value() {
+  bool   peek(const std::string& word) const { return at_ < words_.size() && words_[at_] == word; }
+  double value(bool signed_value = false) {
     if (at_ == words_.size()) {
       throw std::invalid_argument("missing numeric value");
     }
     const auto& word  = words_[at_++];
     size_t      used  = 0;
     const auto  value = std::stod(word, &used);
-    if (used != word.size() || !number(value)) {
+    if (used != word.size() || !std::isfinite(value) || (!signed_value && value < 0)) {
       throw std::invalid_argument("invalid numeric value");
     }
     return value;
@@ -337,6 +387,83 @@ public:
   }
 };
 }  // namespace
+bool compile_lef58_metal_property(Metal_rules& rules, const std::string& name, const std::string& value) {
+  if (name != "LEF58_MINWIDTH" && name != "LEF58_SPACINGTABLE" && name != "LEF58_SPACING" && name != "LEF58_AREA") {
+    return false;
+  }
+  Property_tokens tokens(value);
+  if (tokens.end()) {
+    return false;
+  }
+  std::vector<Parallel_spacing> tables;
+  std::vector<Metal_spacing>    spacing;
+  auto                          min_width = rules.min_width, wrong_width = rules.wrong_way_min_width;
+  auto                          area = rules.area;
+  try {
+    while (!tokens.end()) {
+      if (name == "LEF58_MINWIDTH") {
+        tokens.need("MINWIDTH");
+        const auto w      = tokens.value();
+        auto&      target = tokens.take("WRONGDIRECTION") ? wrong_width : min_width;
+        target            = std::max(target.value_or(0), w);
+      } else if (name == "LEF58_SPACING") {
+        tokens.need("SPACING");
+        auto& rule    = spacing.emplace_back();
+        rule.distance = tokens.value();
+        tokens.need("WRONGDIRECTION");
+        auto& wrong = rule.wrong_direction.emplace();
+        if (tokens.take("NONEOL")) {
+          wrong.non_eol_width = tokens.value();
+        }
+        if (tokens.take("PRL")) {
+          wrong.prl = tokens.value(true);
+        }
+        if (tokens.take("LENGTH")) {
+          wrong.length = tokens.value();
+        }
+      } else if (name == "LEF58_AREA") {
+        tokens.need("AREA");
+        area = std::max(area, tokens.value());
+      } else {
+        tokens.need("SPACINGTABLE");
+        tokens.need("PARALLELRUNLENGTH");
+        auto& table           = tables.emplace_back();
+        table.wrong_direction = tokens.take("WRONGDIRECTION");
+        table.same_mask       = tokens.take("SAMEMASK");
+        while (!tokens.peek("WIDTH")) {
+          table.lengths.push_back(tokens.value(true));
+        }
+        if (table.lengths.empty() || !std::ranges::is_sorted(table.lengths)) {
+          return false;
+        }
+        while (tokens.take("WIDTH")) {
+          table.widths.push_back(tokens.value());
+          auto& row = table.spacing.emplace_back();
+          for (size_t i = 0; i < table.lengths.size(); ++i) {
+            row.push_back(tokens.value());
+          }
+        }
+        if (!std::ranges::is_sorted(table.widths)) {
+          return false;
+        }
+      }
+      tokens.need(";");
+    }
+  } catch (const std::invalid_argument&) {
+    return false;
+  } catch (const std::out_of_range&) {
+    return false;
+  }
+  rules.min_width           = min_width;
+  rules.wrong_way_min_width = wrong_width;
+  rules.area                = area;
+  rules.spacing.insert(rules.spacing.end(), spacing.begin(), spacing.end());
+  for (auto& table : tables) {
+    rules.parallel.push_back(std::move(table));
+  }
+  rules.modeled_properties[name].push_back(value);
+  return true;
+}
 Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> context) {
   if (query.layer.empty() || !integral_dbu(query.rect) || query.rect.empty() || context.empty() || !union_covers(query, context)) {
     return reject("invalid native metal union context");
@@ -347,19 +474,19 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
   rules_.clearance_measure  = tech.clearance_measure;
   rules_.manufacturing_grid = tech.manufacturing_grid;
   rules_.layers             = tech.layers;
-  // Include OBS overrides in broad-phase searches, even when the requested
+  // Include pin and OBS overrides in broad-phase searches, even when the requested
   // clearance exceeds every spacing rule in the technology layer.
   for (const auto& [master, macro] : tech.macros) {
-    for (const auto& shape : macro.obstructions) {
-      if (shape.obstruction_rule.kind == Obstruction_rule::spacing) {
-        const double distance = rule_dbu(shape.obstruction_rule.microns, dbu_);
+    macro.for_each_shape([&](const Shape& shape) {
+      if (shape.obstruction_rule.has_spacing()) {
+        const double distance = shape.obstruction_rule.spacing_dbu(dbu_);
         if (!number(distance) || distance > std::numeric_limits<int32_t>::max()) {
           throw std::invalid_argument("invalid obstruction spacing on " + shape.layer);
         }
         auto& bound = obstruction_clearance_[shape.layer];
         bound       = std::max(bound, static_cast<int64_t>(distance));
       }
-    }
+    });
   }
   for (auto& [name, layer] : rules_.layers) {
     auto& extension = extensions_[name];
@@ -574,7 +701,7 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
       || (!b_union.empty() && !check_metal_union_context(b, b_union).legal)) {
     return reject("invalid native metal union context");
   }
-  if (a.obstruction_rule.kind == Obstruction_rule::spacing || b.obstruction_rule.kind == Obstruction_rule::spacing) {
+  if (a.obstruction_rule.has_spacing() || b.obstruction_rule.has_spacing()) {
     return ordinary;
   }
   // Keep the legacy rectangular hot path allocation-free.
@@ -722,7 +849,7 @@ std::optional<int64_t> Signal_metal_rules::clearance(const std::string& name) co
       }
     }
     for (auto v : table.lengths) {
-      if (!number(v)) {
+      if (!std::isfinite(v)) {
         valid = false;
       }
     }
@@ -735,7 +862,14 @@ std::optional<int64_t> Signal_metal_rules::clearance(const std::string& name) co
       }
     }
   }
-  if (!valid || (rules.spacing.empty() && rules.parallel.empty())) {
+  for (const auto& table : rules.two_widths) {
+    for (const auto& row : table.rows) {
+      for (auto value : row.spacing) {
+        add(value);
+      }
+    }
+  }
+  if (!valid || (rules.spacing.empty() && rules.parallel.empty() && rules.two_widths.empty())) {
     return {};
   }
   return std::max(int64_t(bound), obstruction_clearance(name));
@@ -764,6 +898,163 @@ std::optional<int64_t> Signal_metal_rules::lateral_reach(const std::string& name
       }
     }
   }
+  for (const auto& table : rules.two_widths) {
+    for (const auto& row : table.rows) {
+      for (auto value : row.spacing) {
+        bound = std::max(bound, value);
+      }
+    }
+  }
   return std::max(int64_t(rule_dbu(bound, dbu_)), obstruction_clearance(name));
+}
+std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double minimum) {
+  // Sweep the open space between metal intervals. Overlapping gaps in adjacent
+  // slabs form one void. Gaps reaching the bounding box belong to the exterior.
+  if (metal.size() < 4 || minimum <= 0) {
+    return {};
+  }
+  using Interval = std::pair<double, double>;
+  struct Edge {
+    Interval span;
+    int      delta;
+  };
+  std::map<double, std::vector<Edge>> events;
+  Rect                                bounds{};
+  bool                                seeded = false;
+  for (const auto& r : metal) {
+    if (r.empty()) {
+      continue;
+    }
+    // A degenerate rectangle must not stretch the frame that separates holes from the exterior.
+    bounds = seeded ? bounds.hull(r) : r;
+    seeded = true;
+    events[r.xl].push_back({
+        {r.yl, r.yh},
+        1
+    });
+    events[r.xh].push_back({
+        {r.yl, r.yh},
+        -1
+    });
+  }
+  struct Gap {
+    Rect        box;
+    long double area;
+    bool        exterior;
+  };
+  Index_union_find        components;
+  std::vector<Gap>        gaps;
+  std::map<Interval, int> active;
+  std::vector<size_t>     prev;
+  for (auto it = events.begin(); it != events.end(); ++it) {
+    for (const auto& edge : it->second) {
+      if ((active[edge.span] += edge.delta) == 0) {
+        active.erase(edge.span);
+      }
+    }
+    const auto next = std::next(it);
+    if (next == events.end()) {
+      break;
+    }
+    const auto          xl = it->first, xh = next->first;
+    std::vector<size_t> current;
+    size_t              j   = 0;
+    const auto          gap = [&](double yl, double yh) {
+      if (yl >= yh) {
+        return;
+      }
+      const auto id = components.add();
+      gaps.push_back({
+          {xl, yl, xh, yh},
+          static_cast<long double>(xh - xl) * (yh - yl),
+          xl == bounds.xl || xh == bounds.xh || yl == bounds.yl || yh == bounds.yh
+      });
+      current.push_back(id);
+      while (j < prev.size() && gaps[prev[j]].box.yh <= yl) {
+        ++j;
+      }
+      for (size_t k = j; k < prev.size() && gaps[prev[k]].box.yl < yh; ++k) {
+        components.merge(id, prev[k]);
+      }
+    };
+    double y = bounds.yl;
+    for (const auto& [span, count] : active) {
+      gap(y, span.first);
+      y = std::max(y, span.second);
+    }
+    gap(y, bounds.yh);
+    prev = std::move(current);
+  }
+  for (size_t i = 0; i < gaps.size(); ++i) {
+    const auto root = components.find(i);
+    if (root != i) {
+      gaps[root].area     += gaps[i].area;
+      gaps[root].box       = gaps[root].box.hull(gaps[i].box);
+      gaps[root].exterior |= gaps[i].exterior;
+    }
+  }
+  std::vector<Rect> violations;
+  for (size_t i = 0; i < gaps.size(); ++i) {
+    if (components.find(i) == i && !gaps[i].exterior && gaps[i].area + 1e-9L < minimum) {
+      violations.push_back(gaps[i].box);
+    }
+  }
+  return violations;
+}
+void check_routed_pin_rules(const Technology& tech, const Floorplan& fp,
+                            const std::function<void(const Shape&, const std::string&, const std::string&)>& violation) {
+  std::set<std::string> layers;
+  for (const auto& [name, macro] : tech.macros) {
+    for (const auto& [pin_name, pin] : macro.pins) {
+      for (const auto& shape : pin.shapes) {
+        if (shape.obstruction_rule.pin_rule) {
+          layers.insert(shape.layer);
+        }
+      }
+    }
+  }
+  if (layers.empty()) {
+    return;
+  }
+  const Signal_metal_rules       rules(tech, fp);
+  const auto                     index = routing_occupancy(tech, fp, fp.dbu, {}, nullptr, Signal_wires::include, layers);
+  std::map<std::string, int64_t> width_bounds;
+  for (size_t i = 0; i < index.size(); ++i) {
+    const auto  pin   = index.at(i);
+    const auto& shape = pin.shape;
+    const auto& rule  = shape.obstruction_rule;
+    if (!rule.pin_rule) {
+      continue;
+    }
+    const bool is_cut = tech.cut_layers.contains(shape.layer);
+    int64_t    reach  = 0;
+    if (rule.has_spacing()) {
+      reach = rule.spacing_dbu(fp.dbu);
+    } else {
+      auto [bound, inserted] = width_bounds.try_emplace(shape.layer);
+      if (inserted) {
+        if (is_cut) {
+          bound->second = signal_cut_spacing(tech.cut_layers.at(shape.layer), fp.dbu);
+        } else if (auto distance = rules.clearance(shape.layer)) {
+          bound->second = *distance;
+        } else {
+          throw std::invalid_argument("unsupported LEF pin DESIGNRULEWIDTH spacing rules on " + shape.layer);
+        }
+      }
+      reach = bound->second;
+    }
+    for (const auto id : index.query(shape.layer, shape.rect, reach, is_cut ? "" : pin.net)) {
+      const auto wire = index.at(id);
+      if (!wire.routed) {
+        continue;
+      }
+      const bool conflict = is_cut               ? violates_cut_spacing(wire.shape.rect, shape.rect, reach, tech.clearance_measure)
+                            : rule.has_spacing() ? spacing_conflict(wire.shape.rect, shape.rect, reach, tech.clearance_measure)
+                                                 : !rules.spacing(wire.shape, shape).legal;
+      if (conflict) {
+        violation(wire.shape, wire.net, pin.net);
+      }
+    }
+  }
 }
 }  // namespace livehd::physical

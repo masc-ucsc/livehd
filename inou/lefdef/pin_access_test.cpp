@@ -57,6 +57,27 @@ TEST(PinAccess, FitsLowerPinAndBuildsMinimumAreaOnTrackEscape) {
     EXPECT_TRUE(Signal_metal_rules(tech, fp).rectangle(p.escape).legal);
   }
 }
+TEST(PinAccess, WidthMapSelectsNondefaultViaAcrossAdjacentPinShapes) {
+  auto       tech = technology();
+  const auto fp   = frame();
+  tech.macros.at("cell").pins.at("A").shapes.push_back({
+      "M1",
+      {.036, .027, .054, .243}
+  });
+  tech.vias["Mapped"] = tech.vias.at("VIA12");
+  tech.width_via_rules["V1"].push_back({
+      {.036, .036},
+      {.018, .018},
+      "Mapped",
+      false,
+      false
+  });
+  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  ASSERT_FALSE(r.points.empty());
+  for (const auto& p : r.points) {
+    EXPECT_EQ(p.via, "Mapped");
+  }
+}
 TEST(PinAccess, UnrelatedViaLayersPreserveAccessCandidatesAndBudgets) {
   auto       tech   = technology();
   const auto fp     = frame();

@@ -508,9 +508,8 @@ written in every register-ladder variant, each in both rail templates; the
 netlist instantiates `v0_t0`, placement picks the template and only
 `synth.place.domino_sizing` swaps variants after placement. An abstract that
 fails the pin-access check, or a rung whose two templates do not together fit
-both start parities, refuses the bundle and pass.usyn publishes nothing; a technology rule the access
-engine cannot check (sky130's mcon enclosure) is reported as unverified, never
-as passed.
+both start parities, refuses the bundle. The access engine checks SKY130 mcon enclosures.
+Technology rules outside its coverage are reported as unverified.
 
 `pass.usyn.physical=domino_provisional` runs `physical_select` on every region
 after freeze, a logical cache hit included, through
