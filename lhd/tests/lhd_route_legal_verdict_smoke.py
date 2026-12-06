@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""synth.place.legroute.verdict_frame=legal (todo/livehd/3p-pnrflow.html p8): the stop judges the frame the router gets.
+"""synth.place.legroute.verdict_frame=legal: the stop judges the frame the router gets.
 
 Right before the detailed route the router's own legalizer seats every cell of the handed-over frame (in memory, no
 wire) and one plan at real capacity on that legal placement decides. A tiny design: with the real share at 80% the

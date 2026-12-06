@@ -92,7 +92,7 @@ For example, its <code>lower-pair</code> becomes four distinct hints;
 placement reader, regardless of filename or neighboring records. Each record has
 its own <code>schema_version</code>, <code>id</code> and design scope. A file can
 contain placement hints, synthesis metadata, incremental state and reports
-without mixing their fields. See the <a href="../todo/livehd/json-metadata.html">JSON audit and shared-format plan</a>.</p>
+without mixing their fields.</p>
 <p>The JSON placement consumer supports the examples below for hard macros.
 Paths are relative to the template's instance; module selectors identify logical
 source definitions in this example. Exact module names are preferred; a short module name is accepted only when it identifies one definition. Ambiguous or missing instance names produce warnings. Logical memories expanded into multiple physical SRAMs must name those physical children explicitly.</p>

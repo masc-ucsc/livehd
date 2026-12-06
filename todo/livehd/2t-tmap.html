@@ -49,7 +49,7 @@ already-expanded <code>hhds::Graph</code>). With mapping, <code>tmap_trials=2</c
 keeps one by gate count alone.</li>
 <li><strong>No position reaches the mapper.</strong> Placement feedback is port arrival and required times plus
 a fanout-to-length wire-load table per color (<code>synth.place.io_resynth</code>,
-<a href="2is-incsynth.html">2is-incsynth</a>), gated today on ABC and OpenTimer.</li>
+<a href="../../pass/synth/io_resynth.hpp">stage-boundary remap</a>), gated today on ABC and OpenTimer.</li>
 <li><strong>Coarse remaps do not correlate.</strong> Whole-color resynthesis inside final placement, measured
 2026-11-26 on ASAP7, produced mappings 6 to 13% smaller that were slower than the bodies they would replace; none
 was kept (<code>pass/place/README.md</code>). E-Layout reports the same direction for OpenROAD's ABC-based restructure
@@ -123,7 +123,7 @@ operator prices from the DB (step 9). The choices that depend on criticality are
 (<code>pass/synth/blast.hpp</code>, <code>arith_choice.hpp</code>), which reads workdir criticality and DB
 operator records without splitting the module-level compile cache: the operator architecture per region or
 instance (<code>rca</code>/<code>cla</code>/<code>cska</code>/<code>prefix</code>/<code>brent</code>,
-<code>csa</code>/<code>tdm</code>, barrel; item I9 of <a href="2is-incsynth.html">2is-incsynth</a>) and the
+<code>csa</code>/<code>tdm</code>, barrel; see <a href="#step9">step 9</a>) and the
 preserved <code>FAx1</code> adder boundaries of step 2. Multi-bit flops are out of scope.</td></tr>
 <tr><td>T17</td><td>Exact filter and &gt;6-input MFFC retrieval (T7, T8)</td><td>Knowledge that wins in every
 observed context across enough designs on delay, area and wirelength together is promoted to an exact tier
@@ -135,7 +135,7 @@ similar relative contexts, with new cell positions interpolated in the MFFC boun
 <code>pass/timing</code> incremental <code>whatif</code>.</td></tr>
 <tr><td>T18</td><td>In-run placement feedback switch (T13)</td><td>Reuse the existing
 <code>synth.place.io_resynth=&lt;percent&gt;</code> switch (default 5, 0 disables) and its
-<a href="3f-flowsteps.html">3f-flowsteps</a> entry checkpoints (<code>compile</code>,
+<a href="../../docs/placer.html#restart-step">entry checkpoints</a> (<code>compile</code>,
 <code>pass.place.io_resynth</code>) as the tightening-delta threshold / on-off control across ABC and native
 <code>tmap</code>, lifting the ABC-only and OpenTimer-only guard in <code>lhd_kernel_synth.cpp</code>, while
 near-critical membership comes from <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>
@@ -149,7 +149,7 @@ matches and its recorded relative context still holds within tolerance; a stale 
 floorplan change) misses and falls back to DB hints. A region that flips between two covers across restarts or
 invocations is detected and frozen. Every report records the DB generation and the hints it used.</td></tr>
 <tr><td>T20</td><td>DB writes</td><td>A run never edits the DB in place. In read-write mode it atomically
-publishes one immutable observation shard (<a href="json-metadata.html">json-metadata</a> typed records) at its
+publishes one immutable observation shard of typed JSON records at its
 end. The DB state is the sorted shard set, and aggregation does not depend on arrival order.</td></tr>
 <tr><td>T21</td><td>DB location and test hermeticity</td><td><code>lhd.techdb=&lt;dir&gt;</code> and
 <code>lhd.techdb.mode=rw|ro|off</code>. Default directory in the user cache
@@ -637,7 +637,7 @@ re-derive criticality under the active <code>synth.timing.*</code> policy for st
 invalidating the physical record. Keyed by
 region structural identity, cover and timing-engine salt (<code>pass/timing</code> or OpenTimer), stored as a typed
 workdir shard beside <code>io_timing.json</code> and <code>wire_load.json</code>, and snapshotted in
-<a href="3f-flowsteps.html">3f-flowsteps</a> (<code>compile</code> and <code>pass.place.io_resynth</code>
+<a href="../../docs/placer.html#restart-step">flow checkpoints</a> (<code>compile</code> and <code>pass.place.io_resynth</code>
 entries).</li>
 <li><strong>Positions in the mapper.</strong> A covered root takes its placed cell's position; internal XAG
 nodes covered by a multi-input cell interpolate by topological level between the cut leaves' positions and the
@@ -663,7 +663,7 @@ placement stage restarts (T2). With <code>io_resynth=0</code>, the run only reco
 contexts miss cleanly to DB hints, and flip-oscillating regions freeze (T19).</li>
 <li><strong>Changed regions.</strong> A region whose logic changed has no internal node record; it maps with the
 step 3 model anchored by its recorded port positions.</li>
-<li>The port arrival and required times of <a href="2is-incsynth.html">2is-incsynth</a> are reused directly; the
+<li>The <a href="../../pass/synth/io_resynth.hpp">stage-boundary port arrival and required times</a> are reused directly; the
 per-root physical shard replaces the scalar wire-load table for native <code>tmap</code>.</li>
 </ul>
 
@@ -844,7 +844,7 @@ proved (exhaustively up to 12 inputs, else the registered <code>Logic_prover</co
 and disjoint cones / mini-batches are committed under <code>pass/timing</code> incremental
 <code>whatif</code> so design-level WNS/TNS improves monotonically.</li>
 <li><strong>After CTS and routing.</strong> Post-CTS and post-route moves are evaluated inside a local window
-(<code>synth.place.window</code>, <a href="2g-guiclean.html">2g-guiclean</a>) with incremental clock/route
+(<a href="../../pass/place/README.md#windowed-macro-move-synthplacewindow"><code>synth.place.window</code></a>) with incremental clock/route
 repair. Later sub-step.</li>
 <li>Every evaluated candidate, its relative context and its design-level timing outcome are recorded, kept or
 not.</li>
@@ -939,7 +939,7 @@ or without cones, so it says nothing either way. <code>bazel test -c opt --confi
 <ul>
 <li><strong>State and location (T20, T21, T22).</strong> Under <code>lhd.techdb</code> (default
 <code>$XDG_CACHE_HOME/livehd/techdb</code> or <code>~/.cache/livehd/techdb</code>), one directory per Liberty
-digest and corner holding immutable <a href="json-metadata.html">json-metadata</a> observation shards, derived
+digest and corner holding immutable typed JSON observation shards, derived
 exact/keyed tables, versioned encoder weights and the rebuildable <code>USearch</code> sidecar. Generation is the
 hash of the sorted shard set. Records carry function/transformation classes, relative contexts and whole-design
 outcomes — never design, instance or net names, and never coordinates.</li>
@@ -977,16 +977,16 @@ keyed tables &rarr; encoder/<code>USearch</code> retrieval. Per-cut mapper looku
 encoder inference runs only per <code>mffc_root</code> target (step 7) and per selected choice cone (step 4).</li>
 </ul>
 
-<h3>Step 9: word-level prices in <code>pass.aegraph</code> and architectures in <code>blast.hpp</code> (T16)</h3>
+<h3 id="step9">Step 9: word-level prices in <code>pass.aegraph</code> and architectures in <code>blast.hpp</code> (T16)</h3>
 <ul>
 <li><strong>Module-level calibrated prices in <code>pass.aegraph</code>.</strong> <code>cost/synth.cost</code>
 prices word-level operators in two-input gate equivalents during <code>compile</code>. Tech DB operator-price
 records supply library-calibrated area/delay overlays, hashed into the compile-cache descriptor as coarse
 buckets so minor DB updates do not recompile unchanged modules.</li>
-<li><strong>Per-instance operator architectures in synthesis lowering (I9).</strong> Adder, multiplier and
+<li><strong>Per-instance operator architectures in synthesis lowering.</strong> Adder, multiplier and
 shifter structure selection (<code>rca</code>/<code>cla</code>/<code>cska</code>/<code>prefix</code>/<code>brent</code>,
-<code>array</code>/<code>tree</code>/<code>csa</code>/<code>tdm</code>, barrel direction — item I9 of
-<a href="2is-incsynth.html">2is-incsynth</a>) plus step 2's direct <code>FAx1</code> emission run in
+<code>array</code>/<code>tree</code>/<code>csa</code>/<code>tdm</code>, barrel direction) and step 2's direct
+<code>FAx1</code> emission run in
 <code>pass/synth/blast.hpp</code> / <code>arith_choice.hpp</code>, reading per-region/per-instance workdir
 criticality and DB operator prices without splitting module-level compile caches (and working on
 <code>lg:</code> inputs too).</li>
@@ -1018,7 +1018,7 @@ without ABC.</li>
 <li>Same-binary pairs against the ABC provider on the step 0 designs (plus macro designs): area, routed
 wirelength, independent setup/hold slack, zero DRC and runtime.</li>
 <li><code>synth.place.io_resynth=0</code> vs <code>5</code> on/off pair with native <code>tmap</code>, plus
-<a href="3f-flowsteps.html">3f-flowsteps</a> <code>--from</code> byte-identical restart checks.</li>
+<a href="../../docs/placer.html#restart-step"><code>--from</code></a> byte-identical restart checks.</li>
 <li>Separate ablations for each knowledge claim: cold run; 2nd and 3rd invocation on the same workdir; cold
 workdir with a Tech DB populated from other designs; <code>ro</code> vs <code>rw</code>; bit-exact reproduction
 in <code>ro</code> mode on a pinned DB generation; Bazel test hermeticity (<code>TEST_TMPDIR</code> leaves user
@@ -1254,21 +1254,19 @@ observed context, and RUDY is restricted to non-critical cones (T17, T18).</li>
 
 <h2>Related</h2>
 <ul>
-<li><a href="synth-unate.html">synth-unate</a>: USYN and its mapping interface.</li>
-<li><a href="2is-incsynth.html">2is-incsynth</a>: placement-stage timing feedback, whole-color remap, and I9
-complex-operator reselection.</li>
-<li><a href="2w-wlresynth.html">2w-wlresynth</a>: wirelength-aware cone resynthesis with USYN.</li>
+<li><a href="../../pass/usyn/README.md">USYN</a> and the <a href="../../pass/synth/tmap.hpp">mapping interface</a>.</li>
+<li><a href="../../pass/synth/io_resynth.hpp">Placement-stage timing feedback and whole-color remap</a>.</li>
+<li><a href="../../pass/place/README.md#wirelength-aware-cone-resynthesis">Wirelength-aware cone resynthesis</a>.</li>
 <li><a href="../../pass/timing/README.md">the native timing engine</a> used by step 6
 sweeps and step 7 incremental <code>whatif</code> gating.</li>
 <li><a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>: shared setup criticality window, sink-first
 <code>Critical_targets</code> / <code>mffc_root</code> selection, HHDS <code>Node</code>/<code>Pin</code> lookup,
 and option consolidation. While <code>synth.timing.targets</code> is false (the default), <code>Feedback::critical_targets</code> is null and the design-level parts of steps 5, 6 and 7 select
 nothing: there is no second selector.</li>
-<li><a href="3p-pnrflow.html">3p-pnrflow</a> and <a href="3f-flowsteps.html">3f-flowsteps</a>: the flow steps
-and their entry checkpoints (<code>compile</code>, <code>pass.place.io_resynth</code>).</li>
-<li><a href="2g-guiclean.html">2g-guiclean</a>: windowed evaluation of moves after CTS and routing.</li>
-<li><a href="json-metadata.html">json-metadata</a>: typed record conventions for workdir and Tech DB
-shards.</li>
+<li><a href="../../docs/placer.html#route-stage">Routing in <code>lhd synth</code></a> and its
+<a href="../../docs/placer.html#restart-step">flow-step checkpoints</a>.</li>
+<li><a href="../../pass/place/README.md#windowed-macro-move-synthplacewindow">Windowed evaluation of macro moves</a>.</li>
+<li><a href="../../docs/placement_regularity.html#placement-hints-json">Typed JSON metadata examples</a>.</li>
 <li>Papers: <code>tmp/tmap/*.pdf</code>. Reference code: <code>../mockturtle/include/mockturtle/algorithms/emap.hpp</code>.</li>
 </ul>
 </main>

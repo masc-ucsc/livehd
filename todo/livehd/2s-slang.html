@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 2s-slang — SystemVerilog function output arguments</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">2s</strong> SystemVerilog function output arguments</h1>
+<p>Extend the native Slang reader to inline synthesizable <code>automatic</code> functions with fixed-width packed
+integral <code>output</code> arguments. CoralNPU's divider uses this form to write the next remainder and quotient.</p>
+
+<h2>Depends on</h2>
+<p>The existing function inliner and assignment lowering in the native Slang reader.
+<a href="../../inou/slang/slang_expr.cpp">Function lowering</a></p>
+
+<h2>Subtasks — pending</h2>
+<ul class="subtasks">
+<li><strong>A — Inline the call and copy outputs back on return.</strong>
+  <ul>
+  <li>Evaluate inputs before executing the body. Give each call its own output formals and copy their final values
+  to the caller's lvalues when the call completes, including through an early return. Apply the declared widths and
+  signedness at the call boundary.</li>
+  <li>Support the <code>function void</code> statement-call pattern from CoralNPU. Treat <code>inout</code>,
+  <code>ref</code>, tasks, and DPI as outside this task's scope.</li>
+  </ul>
+</li>
+<li><strong>B — Prove the lowering on a small fixture.</strong>
+  <ul>
+  <li>Compare a two-output call with independent explicit assignments using LEC. Exercise an early return, repeated
+  calls, packed-slice destinations, and a read of the outputs immediately after the call. Include the CoralNPU
+  divider shape as a focused reader check.</li>
+  </ul>
+</li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet.</p>
+
+<h2>Reproducer</h2>
+<p>Compiling this module with <code>lhd compile --reader slang</code> reports <code>unsupported-function-call</code>
+on the call to <code>div_step</code>.</p>
+<pre><code>module output_arg(input logic [7:0] a, b, output logic [7:0] sum, difference);
+  function automatic void div_step(input logic [7:0] x, y,
+                                   output logic [7:0] s, d);
+    s = x + y;
+    d = x - y;
+  endfunction
+  always_comb div_step(a, b, sum, difference);
+endmodule</code></pre>
+</main>
+</body>
+</html>

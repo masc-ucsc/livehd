@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Post-route hold repair on routed RC (todo/livehd/3p-pnrflow.html, F2 (b); synth.route.hold_repair, off by default).
+// Post-route hold repair on routed RC (synth.route.hold_repair, off by default).
 //
 // After the route and its extraction, endpoints whose hold slack is below the target get delay cells (chains of the
 // smallest buffer) between them and their driver, as OpenROAD's repair does after its route, port paths included:

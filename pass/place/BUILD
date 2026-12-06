@@ -1279,7 +1279,7 @@ cc_library(
     copts = COPTS,
     deps = [":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@rapidjson"],
 )
-# legroute: the routability step at the end of placement; today its minimal core (todo/livehd/2r-route.html)
+# Legroute estimates routability at the end of placement.
 cc_library(
     name = "gcell_hints",
     hdrs = ["gcell_hints.hpp"],

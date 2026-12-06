@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The steps of `lhd synth` (todo/livehd/3f-flowsteps.html): one table of stable step names, the manifests a run writes
+// The steps of `lhd synth`: one table of stable step names, the manifests a run writes
 // under <workdir>/steps/, the entry checkpoints a restart reads, and the option-to-step rule that decides which
 // options a restart may change. The kernel owns the flow; this file owns the bookkeeping and the validation.
 //

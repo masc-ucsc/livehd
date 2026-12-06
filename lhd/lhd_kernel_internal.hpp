@@ -344,8 +344,7 @@ inline constexpr std::string_view kSynthMapperLabels[] = {
     "drop_init",       "port_bypass", "boundary_buffer", "boundary_drive",   "boundary_rounds",     "max_fanout",
     "reg_margin",      "region_opts", "area_relax",      "boundary",         "derived_clock",       "flatten",
 };
-// Router experiments that failed their keep test and were removed with their code (todo/livehd/3p-pnrflow.html,
-// Retired and H1, 2026-12-02): --set refuses each synth.<name> with retired_set_hint.
+// Router experiments retired on 2026-12-02. --set refuses each synth.<name> with retired_set_hint.
 inline constexpr std::string_view kRetiredRouteOptions[] = {
     "route.pin_swap",
     "route.patch",
@@ -378,8 +377,7 @@ inline constexpr std::string_view kRetiredRouteOptions[] = {
     "route.recover_shift_first",
     "route.short_route_anyway",  // B5, 2026-12-02: one flag, synth.place.legroute.continue_on_failure
 };
-// Placement-side experiments that failed their keep test and were removed with their code (todo/livehd/3p-pnrflow.html,
-// Retired and H1, 2026-12-02): --set refuses each synth.<name> with retired_set_hint.
+// Placement experiments retired on 2026-12-02. --set refuses each synth.<name> with retired_set_hint.
 inline constexpr std::string_view kRetiredPlaceOptions[] = {
     "timing.step_slew",
     "place.repair_electrical.split_fanout",
@@ -528,17 +526,15 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
            "for a livelock guard that fails the run";
   }
   if (method == "synth" && (flag == "place.legroute.stop_short" || flag == "route.short_route_anyway")) {
-    return "the flow now stops by default when the global router fails (todo/livehd/3p-pnrflow.html B5: overflow, "
+    return "the flow now stops by default when the global router fails (overflow, "
            "unconnected nets or a gcell over a real capacity, not only a plan short of tracks); "
            "--set synth.place.legroute.continue_on_failure=true routes it anyway (debugging, not the default)";
   }
   if (method == "synth" && std::ranges::find(kRetiredRouteOptions, flag) != std::end(kRetiredRouteOptions)) {
-    return "this router experiment failed its keep test and was removed (todo/livehd/3p-pnrflow.html, Retired); drop "
-           "the setting";
+    return "this router experiment failed its keep test and was removed; drop the setting";
   }
   if (method == "synth" && std::ranges::find(kRetiredPlaceOptions, flag) != std::end(kRetiredPlaceOptions)) {
-    return "this placement experiment failed its keep test and was removed (todo/livehd/3p-pnrflow.html, Retired); drop "
-           "the setting";
+    return "this placement experiment failed its keep test and was removed; drop the setting";
   }
   // Placement wall-clock limits retired by the owner rule of 2026-12-02 (deterministic counters, one loud watchdog).
   if (method == "synth" && std::ranges::find(kRetiredPlaceTimeOptions, flag) != std::end(kRetiredPlaceTimeOptions)) {

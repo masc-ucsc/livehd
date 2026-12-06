@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flow steps, the placement boundaries (todo/livehd/3f-flowsteps.html, group 2): the entries of pass.pcrs.clock.final
+"""Flow steps, the placement boundaries: the entries of pass.pcrs.clock.final
 and pass.place.final_legalize carry the placed graph, the frame DEF, the RC and the in-memory state the later steps
 continue (the retained placement session, IO resynthesis, the area-retry carry; pass/place/placed_checkpoint.hpp).
 R1: the graph saved in an entry iterates as the live one (LHD_STEPS_DEBUG). R2: each entry's frame DEF round-trips.

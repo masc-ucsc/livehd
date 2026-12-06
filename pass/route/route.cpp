@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// rf_route: experimental track-interval detailed router for the route-first study (todo/livehd/3r-routefirst.html).
+// rf_route: experimental track-interval detailed router for the route-first study (tools/routefirst/README.md).
 //
 // Model. Every signal wire is a standard-width interval on a routing track of a unidirectional layer, and every via
 // is the technology default via at a crossing of two tracks. With that restriction the ASAP7 rules measured with
@@ -230,7 +230,7 @@ struct Net {
   int                  same_fails = 0;
   std::string          fail_sig;
   bool                 hopeless = false;
-  // Wire ledger (3p-pnrflow A3), statistics only: the phase whose route the net holds (Routed_by) and, after
+  // Wire ledger, statistics only: the phase whose route the net holds (Routed_by) and, after
   // write_def, its routed length in DBU.
   int8_t               routed_by = -1;
   int64_t              wire_dbu  = 0;
@@ -3535,7 +3535,7 @@ struct Router {
     row.insert(std::lower_bound(row.begin(), row.end(), x, [&](int e, int xx) { return key(e) < xx; }), c);
     reindex(y);
   }
-  // ---------- gcell hints from the global router (todo/livehd/3p-pnrflow.html, B4) ----------
+  // ---------- gcell hints from the global router ----------
   // The global router's grid is a second grid here (the router's own tiles keep their uses). Route-first is bound to
   // it (opt.gcell_bind): a net is searched inside its gcells (plus its pins' gcells, widened by gcell_margin), a cell
   // takes a site in its gcell (widened by gcell_cell_margin). What fails that way is reported per gcell by kind.
@@ -3696,7 +3696,7 @@ struct Router {
       ++stat["gcell_fail_" + kind];
     }
   }
-  // Measurements of the routed result, stats only (todo/livehd/3p-pnrflow.html, 0.0/0.2/0.4): routed track wire over the
+  // Measurements of the routed result, stats only: routed track wire over the
   // pins' half perimeter (q_wire_nm / q_bbox_nm, signal nets), the wire of nets wider or taller than two gcells per
   // layer (q_long_*), and with gcell hints the nets with a pin whose cell's centre (q_nets_cell_outside_tree) or whose
   // own position (q_nets_pin_outside_tree) is in a gcell its global route does not cross, of q_nets_tree_checked.
@@ -4366,14 +4366,14 @@ struct Router {
     stat[ok ? "joint_resites" : "joint_resite_none"] += 1;
     return ok;
   }
-  // Elastic route and legalize (todo/livehd/3p-pnrflow.html 2.5, opt.elastic). In route-first, a net that failed on a
+  // Elastic route and legalize. In route-first, a net that failed on a
   // pin of a settled cell (source-, pocket- or root-blocked, no landing, no path) moves that cell, or the cell at the
   // other end of the failed connection, to a free site of its gcell at most opt.elastic sites along its row or on the
   // row above or below; the cell's own nets are ripped and routed again after the failed net, in one transaction kept
   // only when the failed net routes and none of them is lost. Nothing else is ripped (never a foreign net), and a cell
   // with an anchored (critical) routed net stays. opt.elastic_moves sites at most per failed net, nearest first. A
   // cell that only the failed net settled is joint_resite's case. The count of diagnose's move probe on the pass-0
-  // leftovers (3p-pnrflow 2.5) decided this one move type: the wire stretch and the one-bend stub are cases of it.
+  // leftovers decided this one move type: the wire stretch and the one-bend stub are cases of it.
   bool txn_elastic = false;
   bool elastic_move(int ni) {
     auto&       net = nets[ni];
@@ -7303,7 +7303,7 @@ struct Router {
         if (!src || (first && !dst)) {
           throw std::logic_error("route search returned a path without a selected pin access");
         }
-        // The detour of this path (3p-pnrflow B3): its length over the reference, the larger of the guide's way and the
+        // The detour of this path: its length over the reference, the larger of the guide's way and the
         // distance between the ends, plus one gcell. Measured always (statistics); with detour_max a longer path fails.
         double detour_ratio = 0;
         {
@@ -10431,7 +10431,7 @@ struct Router {
         }
       }
     }
-    // Metal spacing off the tracks (3p-pnrflow D1). The referee's real 'Metal Spacing' markers on Sky130 met1 lie between
+    // Metal spacing off the tracks. The referee's real 'Metal Spacing' markers on Sky130 met1 lie between
     // a via pad and another net's pad on the next track (a 0.29 um L1M1 pad 0.095 um from a 0.26 um M1M2 pad), or between
     // a pad and the met1 tab of a cell pin; the checks above see a pad only against wires on tracks. Here every shape the
     // route wrote off the tracks (pads wider than the wire, jogs) is tested against all metal of the layer that is not its
@@ -10918,7 +10918,7 @@ struct Router {
       stat["wl_" + ly.name] += b - a;
       nets[j.net].wire_dbu  += b - a;
     }
-    {  // the wire ledger (3p-pnrflow A3): routed nets and their length by the phase that routed them
+    {  // the wire ledger: routed nets and their length by the phase that routed them
       std::array<int64_t, rb_count + 1> count{}, length{};
       for (const auto& n : nets) {
         if (n.skip || !n.routed) {
@@ -11414,7 +11414,7 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
   if (r.opt.verify) {
     r.verify(frame.output_def, r.opt.verify_repair > 0 ? nullptr : routed_frame);
   }
-  // opt.verify_repair (3p-pnrflow D2): one last pass per round rips the routed signal nets that the verify's geometry
+  // opt.verify_repair: one last pass per round rips the routed signal nets that the verify's geometry
   // findings name (never a clock net) and routes them again with the repair passes; a round is kept only when the
   // geometry findings drop and no net is lost, otherwise the router, the DEF and the findings go back. The statistics
   // are named vrepair_*: a nonzero verify_* statistic is a finding.
@@ -11507,7 +11507,7 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
         } else {
           f << '\t';
         }
-        // the wire ledger (3p-pnrflow A3): the phase whose route the net holds, and its routed length
+        // the wire ledger: the phase whose route the net holds, and its routed length
         f << '\t' << (n.routed && n.routed_by >= 0 && n.routed_by < rb_count ? routed_by_name[size_t(n.routed_by)] : "") << '\t'
           << (n.routed ? n.wire_dbu : 0) << '\n';
       }

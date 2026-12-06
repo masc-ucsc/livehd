@@ -183,7 +183,7 @@ void load_route_coupling(livehd::placement::Route_technology_rc& model, const st
   }
 }
 
-// Wire ledger (todo/livehd/3p-pnrflow.html, A3): the half-perimeter wire after each placement stage, measured one way
+// Wire ledger: the half-perimeter wire after each placement stage, measured one way
 // for every stage: LEF pin shape 0 centres in each instance's orientation, ports at their DEF position. Nets with a pin
 // of LEF USE CLOCK are reported apart. Statistics only, written to place/wire_ledger.json: nothing reads them back.
 struct Wire_ledger_row {
@@ -1771,7 +1771,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.virtual_buffer_route_fanout
         = static_cast<unsigned>(std::max<int64_t>(0, std::stoll(synth_set(opts, "place.virtual_buffers.route_fanout", "0"))));
     out.pcrs          = truthy(synth_set(opts, "place.pcrs", "true"));
-    // Routing needs the clock tree before it: on unless the frame brings its own (todo/livehd/3p-pnrflow.html).
+    // Routing needs the clock tree before it: on unless the frame brings its own.
     out.clock_retained_reach_um = std::stod(synth_set(opts, "place.pcrs.retained_reach", "250"));
     out.clock_tree = truthy(synth_set(opts, "place.pcrs.clock",
                                       truthy(synth_set(opts, "route", "false")) && synth_set(opts, "place.floorplan", "").empty()
@@ -2852,7 +2852,7 @@ static void synth_command_flow(Options& opts, Result& res) {
   }
 }
 
-// ---- flow steps (todo/livehd/3f-flowsteps.html, lhd/flow_steps.hpp) ------------
+// ---- flow steps (lhd/flow_steps.hpp) ------------
 namespace {
 // The run's effective options for the step manifests: every given key (last value wins), minus a synth.* value equal to
 // its registered default, with the content hash of a file an option names; the sources, -- flags, lg: inputs and top
@@ -3834,7 +3834,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     place_options.route_handoff = true;
   }
   // One legalization for a placement-only run too: optimization on wished positions, legal sites when the placed DEF
-  // is produced (todo/livehd/3p-pnrflow.html, stages 2 and 3). Opt-in until it is compared on the HighTide designs.
+  // is produced. Opt-in until it is compared on the HighTide designs.
   place_options.wished = run_route || truthy(synth_set(opts, "place.wished", "false"));
   place_options.wished_spread_new_only = truthy(synth_set(opts, "place.wished_spread_new_only", "false"));
   if (place_options.wished && (!run_place || !place_options.full || isolated)) {
@@ -8663,7 +8663,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                           "final legalization failed: " + unfit,
                           "see the final placement diagnostic in " + final_log};
         }
-        // The clock stage (todo/livehd/3p-pnrflow.html, B3): on the frame the final solve made (rows, taps, power grid)
+        // The clock stage: on the frame the final solve made (rows, taps, power grid)
         // the router sites only the clocked cells and routes only the clock nets. Those cells go back into the frame
         // from before the final solve as FIXED, and the final solve (with its global-route rounds) runs again around
         // them: from here on only combinational cells move. The clock wires are attached to the frame the router gets.
@@ -8967,7 +8967,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           std::ofstream tsv(root + "/place/route_timing.tsv");
           tsv << "# physical_pin slack_ps clock_bit; routing priorities, not sign-off timing\n" << std::setprecision(17);
           // The same timer's setup and hold slack of every pin with a hold check (the endpoints), before the route: the
-          // estimate a sign-off comparison sets beside the routed report (todo/livehd/3p-pnrflow.html, A4).
+          // estimate a sign-off comparison sets beside the routed report.
           std::ofstream ends(root + "/place/preroute_slack.tsv");
           ends << "pin\tsetup_ps\thold_ps\n" << std::setprecision(17);
           const auto& fb = *finalized.timing;
@@ -9109,13 +9109,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (flow_steps) {
         flow_steps->stop_after("pass.place.preroute");  // --until any step before the route stops here (its entry is written)
       }
-      // The global router failed (3p-pnrflow B5, legroute_failure: after the gate's rounds and core growths the plan
+      // The global router failed (legroute_failure: after the gate's rounds and core growths the plan
       // still has overflow, unconnected nets or a gcell over a real capacity): the flow stops before the detailed route
       // (no pass, no retry, no recovery), with qor route.stopped = "unroutable", route/unroutable.json, and the lhd
       // error class unroutable once the placement's outputs are written. synth.place.legroute.continue_on_failure=true
       // routes it anyway (debugging, not the default).
       bool route_stopped_short = false;
-      // synth.place.legroute.verdict_frame (3p-pnrflow p8): gate (the stop judges the gate's frame, above) or legal (the
+      // synth.place.legroute.verdict_frame: gate (the stop judges the gate's frame, above) or legal (the
       // stop judges the frame the router gets: the router's own legalization of it, planned at real capacity right
       // before the detailed route; the gate's verdict is then reported, not judged)
       const auto verdict_frame       = synth_set(opts, "place.legroute.verdict_frame", "gate");
@@ -9350,7 +9350,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           args.insert(args.end(), {"--gcell-bind", "--gcell-bind-overflow", "--gcell-margin", synth_set(opts, "route.gcell_margin", "1"), "--gcell-cell-margin",
                                    synth_set(opts, "route.gcell_cell_margin", "1"), "--gcell-report", (route_dir / "gcell_fail.tsv").string()});
         }
-        // router options of the stage 0 roadmap (todo/livehd/3p-pnrflow.html): the router's own flags. On by default where a
+        // Router options passed through to the detailed router. On by default where a
         // same-binary matrix said so (upper_wide_pads, the search without reopening and its guide, the recovery cap after
         // the retry pass and the stop of the plain pass after the transactions); the others are off.
         const auto route_number_default = [](std::string_view name) -> const char* {
@@ -9395,8 +9395,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                    "seed",
                                    "elastic",
                                    "elastic_moves",
-                                   "verify_repair",  // 3p-pnrflow D2: rounds of the last rip-and-reroute pass (0: off)
-                                   // the recovery 2 budgets (3p-pnrflow router gap): unset keeps the router's own
+                                   "verify_repair",  // rounds of the last rip-and-reroute pass (0: off)
+                                   // the recovery 2 budgets: unset keeps the router's own
                                    // defaults (recover_total 0.5, recover_expand 8, recover_calls 512, victims 8)
                                    "recover_total",
                                    "recover_expand",
@@ -9409,7 +9409,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             args.insert(args.end(), {a, v});
           }
         }
-        // the bound on detours (3p-pnrflow B3): on by default since 2026-12-02 (owner): 3, and 1 ps for the critical nets
+        // the bound on detours: on by default since 2026-12-02 (owner): 3, and 1 ps for the critical nets
         for (const char* number : {"detour_max", "detour_slack_ps", "detour_waive_after"}) {
           if (const auto v = synth_set(opts,
                                        std::string("route.") + number,
@@ -9697,7 +9697,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const auto& rtech     = place_options.technology().lef;
             auto        model     = livehd::placement::technology_route_rc(rtech, place_options.liberty, place_options.tech_rc_file);
             // synth.route.timing_coupling: a per-layer ground + coupling capacitance profile; each routed wire's C then
-            // follows the occupancy of its adjacent tracks instead of the platform's constant layer C (3p-pnrflow A4)
+            // follows the occupancy of its adjacent tracks instead of the platform's constant layer C
             std::optional<livehd::placement::Route_tracks> route_tracks;
             if (const auto profile = synth_set(opts, "route.timing_coupling", ""); !profile.empty()) {
               load_route_coupling(model, profile);
@@ -9935,7 +9935,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (flow_steps) {
               flow_steps->stop_after("pass.route.post_size");
             }
-            // Post-route hold repair on the routed RC (synth.route.hold_repair; 3p-pnrflow F2 (b), pass/place/post_route_hold).
+            // Post-route hold repair on the routed RC (synth.route.hold_repair, pass/place/post_route_hold).
             // On by default (2026-12-02). A design whose routed timing already meets the target pays nothing: no re-timing,
             // no DEF read and no router call (route/post_hold.json says so).
             const double hold_target_ps = std::strtod(synth_set(opts, "route.hold_target_ps", "10").c_str(), nullptr);
@@ -10946,7 +10946,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // (cgen over the cell-instantiating netlist, as `lhd compile lg:net` would).
   emit_verilog_outputs(opts, res, net);
   if (unroutable_stop) {
-    // after every output of the placement is written, and before the physical cache keeps it (3p-pnrflow B5)
+    // after every output of the placement is written, and before the physical cache keeps it
     throw *unroutable_stop;
   }
   if (physical_cache && !restored_library) {

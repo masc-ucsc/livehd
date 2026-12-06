@@ -321,7 +321,7 @@ struct Options {
   DreamPlace::native::MacroTransparency macro_transparency;  // diagnostic final-GP barrier schedule
   Terminal_legalize_options             terminal_legalize_options;
   bool                                  legalize_library_multirow = false;
-  // synth.place.legroute: the routability step at the end of placement (todo/livehd/2r-route.html). On the
+  // synth.place.legroute: the routability step at the end of placement. On the
   // converged global placement the plan rounds route the placement on a tile grid, widen the cells of congested
   // nets and resume global placement; the best measured round is kept and the regular terminal legalizer
   // legalizes it. What the router could not fit is reported (legroute_plan_selection.json, qor.json), not fatal.
@@ -343,11 +343,11 @@ struct Options {
     std::string inflate             = "tile";  // Sky130 sha3 656 -> 459, liteeth 175 -> 120 unrouted against pressure (2026-11-29)
     double      tile_min_congestion = .95, tile_exponent = 2, tile_max_ratio = 3, tile_budget = .90;
     unsigned    tile_budget_parts   = 18, tile_patience = 5, tile_rounds = 30;
-    // HPWL in the acceptance of a round (3p-pnrflow I-a), tile loop: accept_hpwl > 0 rejects a round whose HPWL is
+    // HPWL in the acceptance of a round, tile loop: accept_hpwl > 0 rejects a round whose HPWL is
     // over accept_hpwl times the best HPWL measured so far unless its residual fell by at least the same share, and
     // stops the loop (the best measured round stays). 0: off. tile_cell_max > 0 caps a cell's accumulated tile
     // inflation ratio (cells otherwise grow by up to tile_max_ratio per round, compounding: NVDLA p x410, two area
-    // retries, HPWL 1.18M vs 0.77M at 16). 16 (3p-pnrflow p4c, 2026-12-02): bit-identical on the ten designs at the
+    // retries, HPWL 1.18M vs 0.77M at 16). 16 (2026-12-02): bit-identical on the ten designs at the
     // default seed; binds on some Sky130 seeds within noise. 0: no cap. Either way a widened cell stays within half
     // the core width (hard feasibility, place.cpp).
     double      accept_hpwl = 1.03, tile_cell_max = 16;
@@ -376,7 +376,7 @@ struct Options {
   // synth.place.resize.pick: "fastest" (the lowest-delay cell) or "cover" (the smallest cell covering the slack deficit).
   std::string              resize_pick    = "cover";
   bool                     resize_design_rules = false;  // synth.place.resize.design_rules: the design-rule pass before timing repair
-  // The electrical cleanup before the final global route (todo/livehd/3p-pnrflow.html, 0.5), all opt-in:
+  // The electrical cleanup before the final global route, all opt-in:
   // synth.place.repair_electrical.any_wns runs it with setup failing too; .sizing adds the design-rule sizing and
   // design-rule tree sweeps (max transition / capacitance / fanout, electrical allowance) to it.
   bool                     repair_electrical_any_wns = false;
@@ -433,10 +433,10 @@ struct Options {
   unsigned color_resynth_max_cells      = 20000;  // replaceable cells of one color occurrence; 0: no limit
   // Terminal legalization reports cells that do not fit a fixed core before it gives up its padding.
   bool     terminal_unfit_keeps_padding = false;
-  // synth.route: the router owns the final cell sites (todo/livehd/3p-pnrflow.html). The final solve keeps the wished
+  // synth.route: the router owns the final cell sites. The final solve keeps the wished
   // positions: no terminal legalization, no tile spread, and the placement it returns is not legal.
   bool     route_handoff = false;
-  // Optimization on wished positions (stages 2 and 3 of the same plan): global placement, sizing, buffering and the
+  // Optimization on wished positions: global placement, sizing, buffering and the
   // resynthesis steps keep the positions global placement wished for, with no legalization between them, and the
   // final solve legalizes once, to deliver the placed DEF. route_handoff implies it and leaves that one
   // legalization to the router.
@@ -603,7 +603,7 @@ struct Options {
   // overflow reported) to the terminal legalizer, as on a fixed core
   unsigned                                 legroute_area_restarts      = 1;
   unsigned                                 legroute_area_restarts_used = 0;  // runtime: growths already taken (driver)
-  // The plan is short of tracks (3p-pnrflow B5): in both directions the selected round overflows on at least
+  // The plan is short of tracks: in both directions the selected round overflows on at least
   // legroute_short_edges of the direction's gcell edges and its routed demand over capacity (whole grid) is at least
   // legroute_short_demand, or a tenth of the nets has no route. Always measured and reported (legroute_plan_selection.json, qor
   // legroute.short); a report only.
@@ -847,8 +847,7 @@ struct Result {
 };
 // flat_library must outlive the returned graph. Source graphs are read-only.
 Result       place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
-// The global route (legroute.global) of a placed frame as the gcell hints the detailed router is bound to
-// (todo/livehd/3p-pnrflow.html, B4): same grid and capacity model as the plan rounds. The frame is not changed.
+// Generate global-route gcell hints for the detailed router using the plan rounds' grid and capacity model.
 gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr);
 // The real capacity verdict plan (real_capacity_options of the gate's options, the macro halo of the placement) on a
 // frame, e.g. the router's legalization of the handed-over frame (synth.place.legroute.verdict_frame=legal). The frame

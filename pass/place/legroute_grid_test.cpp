@@ -392,7 +392,7 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
 }
 
 // A standard cell whose centre lies in a gcell without routing capacity (global placement put it across a hard macro's
-// body; Sky130HD liteeth's tie cells under an SRAM's bottom pins, 3p-pnrflow p8) starts its pins in the nearest gcell
+// body; Sky130HD liteeth's tie cells under an SRAM's bottom pins) starts its pins in the nearest gcell
 // with capacity: the legalizer seats it outside the macro, and left inside its net was topology-disconnected although
 // the detailed router routes it. A cell in a gcell with capacity keeps its centre's gcell.
 TEST(LegrouteGrid, CellInsideAMacroBodyStartsInTheNearestGcellWithCapacity) {

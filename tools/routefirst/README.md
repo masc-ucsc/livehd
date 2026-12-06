@@ -1,8 +1,7 @@
 # PCRS routing experiments
 
 These tools reproduce the frame check and the positions-only experiment of the
-first route-first plan (2026-11-23; its page is in the git history of
-`todo/livehd/3r-routefirst.html`, up to commit 4d31a8b7e). That experiment kept
+first route-first plan (2026-11-23, through commit 4d31a8b7e). That experiment kept
 OpenROAD as the data router and is superseded by `rf_route` below. The runs use a
 site-legal ASAP7 DEF with complete PG, legal frozen PCRS anchors and independently
 connected FIXED clock/reset wires. Each ordinary data net remains available to
@@ -90,8 +89,8 @@ in DEF units. This mode includes via cuts and both metal landings.
 
 `lhd route` routes every unrouted signal net of a legal DEF on M2 to M7 and writes
 the DEF back with `ROUTED` wiring and the cells it moved. The method, the rule
-table and measurements below use the original worker flag names. The public API and typed inputs are in [the driver reference](../../lhd/README.md#detailed-routing); what is still to do is
-in [the route-first plan](../../todo/livehd/3r-routefirst.html). It calls no
+table and measurements below use the original worker flag names. The public API and typed inputs are in
+[the driver reference](../../lhd/README.md#detailed-routing). It calls no
 external tool. The rule limits in the source are for ASAP7 and were measured with
 OpenROAD's checker on two-wire layouts.
 
@@ -442,8 +441,7 @@ runs. The same setting lowered frequency on the M and P routes.
 
 ## Measurements of 2026-11-25: steps after placement, pin density, NVDLA
 
-Moved here from `todo/livehd/3r-routefirst.html` when that page was cut back to what is still to do. The page of that
-day is in the git history at commit 132ec87bc.
+The original review is in Git history at commit 132ec87bc.
 
 ### The steps after placement: what to change (2026-11-25)
 
@@ -509,7 +507,7 @@ Found on the way: at density targets 0.45 and 0.5 the placer died with "kernel m
 ### Explored and closed
 
 - **A share of the longest nets first** (user, 2026-11-24). All longest first is not faster and leaves more nets. A share ahead of the rest (`--long-frac`) was measured on the LiveHD eyeriss frame: with the longest 5% first the run took 1,349 CPU-seconds against 1,567, with the same wire (4,604 mm), every net routed and 157.9 MHz against 161.4. So it saves 14% of the CPU and costs 2% of the frequency; the setting is neutral on timing and is not a default. The same runs on the other two frames were stopped before they finished.
-- **Long nets without buffers.** LiveHD leaves nets of 2 to 3.6 mm behind one buffer on eyeriss, and the worst paths run through them in OpenROAD's route and in `rf_route`'s. In the eyeriss run every buffer-repair sweep was refused by the hold guard (4 in the repair step and 15 in the three repair-loop iterations): hold slack would have fallen from −337 ps to −410 to −610 ps, against an allowance of 50 ps. Setup would have improved. Either the guard needs to trade hold against setup per path, or hold repair must come after routing (see 3s-postroute), or the sweep must buffer the long nets alone. This belongs to placement (2w-wlresynth and the virtual buffer trees); the router can only limit the damage.
+- **Long nets without buffers.** LiveHD leaves nets of 2 to 3.6 mm behind one buffer on eyeriss, and the worst paths run through them in OpenROAD's route and in `rf_route`'s. In the eyeriss run every buffer-repair sweep was refused by the hold guard (4 in the repair step and 15 in the three repair-loop iterations): hold slack would have fallen from −337 ps to −410 to −610 ps, against an allowance of 50 ps. Setup would have improved. Either the guard needs to trade hold against setup per path, or hold repair must come after routing, or the sweep must buffer the long nets alone. This belongs to placement (see [wirelength-aware cone resynthesis](../../pass/place/README.md#wirelength-aware-cone-resynthesis)); the router can only limit the damage.
 
 ### Chunk routing on NVDLA (grid workers, feedback repair)
 

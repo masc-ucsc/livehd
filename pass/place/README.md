@@ -1883,8 +1883,7 @@ describe the final legalized placement. The prior report is also retained as
 To compare an estimator with what a detailed router did on the same layout, use
 the [routed-truth scorer](../../tools/routetruth/README.md): it extracts
 utilization, DRC and detour labels from a routed DEF and scores RUDY, RSMT or
-any other map against them. The learned third estimator was removed;
-[2r-route](../../todo/livehd/2r-route.html) records why.
+any other map against them. The learned third estimator was removed.
 
 ### Legroute plan (`synth.place.legroute`, on by default)
 

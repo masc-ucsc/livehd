@@ -726,7 +726,7 @@ Options parse_args(int argc, char** argv) {
       opts.ref_top = need_value(a, i, argc, argv, inl);
     } else if (a == "--result-json") {
       opts.result_json = need_value(a, i, argc, argv, inl);
-    } else if (a == "--from") {  // `synth`: restart the flow at a step from its entry checkpoint (3f-flowsteps)
+    } else if (a == "--from") {  // `synth`: restart the flow at a step from its entry checkpoint
       opts.step_from = need_value(a, i, argc, argv, inl);
     } else if (a == "--until") {  // `synth`: stop the flow after a step
       opts.step_until = need_value(a, i, argc, argv, inl);

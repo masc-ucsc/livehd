@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// legroute global router: every signal net routed over the tile grid (todo/livehd/2r-route.html).
+// legroute global router: every signal net routed over the tile grid.
 //
 // A net gets a tree of tile edges joining its endpoint tiles, by shortest paths on the edges with room: an edge
 // carries at most a share of its tracks, the fuller an edge the costlier, most critical nets first. Nets on edges

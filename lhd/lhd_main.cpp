@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
     argv = expanded_argv.data();
   }
   // `lhd step STEP --workdir W [--set k=v]...` is `lhd synth --only STEP --workdir W ...`: with no sources, the workdir's
-  // recorded invocation supplies the run's arguments (todo/livehd/3f-flowsteps.html).
+  // recorded invocation supplies the run's arguments.
   std::vector<char*> step_argv;
   if (argc >= 2 && std::string_view(argv[1]) == "step") {
     if (argc < 3 || std::string_view(argv[2]).starts_with("-")) {

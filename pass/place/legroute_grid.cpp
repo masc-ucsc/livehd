@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// legroute grid: the netlist view, the tile grid, the free row sites per tile and the per-layer track capacity
-// (todo/livehd/2r-route.html, R7).
+// legroute grid: the netlist view, the tile grid, the free row sites per tile and the per-layer track capacity.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

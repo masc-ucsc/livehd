@@ -612,7 +612,7 @@ TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
 }
 
 TEST(LegroutePlan, PartialPowerTracksFromTheProfileOnSky130Only) {
-  // place.legroute.pg_partial_tracks=auto (3p-pnrflow p8): the technology profile decides; asap7 keeps the whole-track
+  // place.legroute.pg_partial_tracks=auto: the technology profile decides; asap7 keeps the whole-track
   // count (byte-identical), an explicit true always wins
   const auto&      asap7 = physical::tech_profile("asap7");
   const auto&      sky   = physical::tech_profile("sky130hd");

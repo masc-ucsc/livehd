@@ -116,7 +116,7 @@ struct Tech_profile {
   double                     route_layer_adjustment = 0;
   // legroute's steering route takes power-grid shapes shorter than a gcell by the length they cover
   // (place.legroute.pg_partial_tracks=auto). sky130hd: its 1.6 um met3 landings under every met4 stripe otherwise
-  // leave met3 72% of its tracks (3p-pnrflow p6/p8: sha3 808 vs 1,098 unrouted over 4 paired seeds, no net lost
+  // leave met3 72% of its tracks (sha3 808 vs 1,098 unrouted over 4 paired seeds, no net lost
   // elsewhere); asap7 keeps the whole-track count.
   bool                       legroute_pg_partial_tracks = false;
   Pg_strategy                pg;

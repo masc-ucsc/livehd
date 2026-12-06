@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flow steps (todo/livehd/3f-flowsteps.html): a tiny placed and routed design runs once with lhd.steps=light, then
+"""Flow steps: a tiny placed and routed design runs once with lhd.steps=light, then
 restarts on its workdir. R3 on the two wired steps: --from pass.timing (cold STA) gives the same timing.json, placement
 QoR and result phases as the full run; --only pass.pcrs.clock.final (`lhd step`) gives the same pcrs_clock.json. R5: an
 option read before the step is refused (exit 14, the key named); unknown or not restartable steps are usage errors."""

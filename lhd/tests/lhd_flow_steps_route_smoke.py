@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flow steps of the route group (todo/livehd/3f-flowsteps.html, C): a tiny placed and routed design runs once with
+"""Flow steps of the route group: a tiny placed and routed design runs once with
 lhd.steps=light, then every step from pass.route on restarts on its workdir (--from, and --only through `lhd step`).
 Each restart must give the files of the uninterrupted run byte for byte (routed.def, timing.json, place/qor.json, the
 post-route reports; place/qor.json with its seconds masked) and the same QoR (statistics masked) and phase list. An option read before the step is refused

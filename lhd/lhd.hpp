@@ -194,7 +194,7 @@ struct Options {
   // needs a scratch path BEFORE it runs a sub-flow (synth mints <scratch>/synth
   // and then compiles into it) must not turn reuse on by accident.
   bool        workdir_scratch = false;
-  // `lhd synth` flow steps (todo/livehd/3f-flowsteps.html, lhd/flow_steps.hpp): --from STEP, --until STEP, --only STEP
+  // `lhd synth` flow steps (lhd/flow_steps.hpp): --from STEP, --until STEP, --only STEP
   // (= --from S --until S), --list-steps, --strict-binary. Not run options: never in `sets`, so they change no run_id,
   // fingerprint or recorded invocation.
   std::string step_from, step_until;
@@ -928,7 +928,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute.continue_on_failure",
      "false",
      Synth_set_option::Kind::boolean,
-     "with legroute and route (3p-pnrflow B5): when the global router fails (after the gate's rounds and core growths "
+     "with legroute and route: when the global router fails (after the gate's rounds and core growths "
      "the plan still has overflow, nets it did not connect, or a gcell over a real capacity: route use, cell density, "
      "pins, hard pins) the flow stops before the detailed route with error class unroutable (exit 13), naming "
      "place/legroute_plan_selection.json and the worst gcells; the placement DEF and the gate report are still written. "
@@ -959,14 +959,14 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute.verdict",
      "real",
      Synth_set_option::Kind::file,
-     "with legroute (3p-pnrflow B5): real | comfort, the global route the stop judges. real: one extra plan at real "
+     "with legroute: real | comfort, the global route the stop judges. real: one extra plan at real "
      "capacity (capacity_model=real, global_rip_window>=1, routed share = real_share) on the selected placement decides "
      "whether the global router failed; the gate's comfort plan, which steers the rounds and core growth, is still "
      "reported (legroute_plan_selection.json comfort_failure). comfort: the steering plan's own overflow decides"},
     {"place.legroute.verdict_frame",
      "gate",
      Synth_set_option::Kind::file,
-     "with legroute and route (3p-pnrflow p8): gate | legal, the frame the stop judges. gate: the gate's own frame "
+     "with legroute and route: gate | legal, the frame the stop judges. gate: the gate's own frame "
      "(place.legroute.verdict). legal: the frame the router gets: right before the detailed route the router's own "
      "legalizer seats every cell of the handed-over frame in memory (route settings and gcell hints, no wire) and one "
      "plan at real capacity on that legal placement decides; overflow tracks, nets not connected or a gcell over 100% "
@@ -1772,7 +1772,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "1000",
      Synth_set_option::Kind::integer,
      "random seed of the native global placement (filler particles, local-density jitter); 1000 is DREAMPlace's own "
-     "default and keeps today's placement (3p-pnrflow A1: seed spread)"},
+     "default and keeps today's placement"},
     {"place.vanished_memory", "false", Synth_set_option::Kind::boolean,
      "experiment, final cell GP only: each fixed memory starts at vanished_memory.scale of its width and height, centered "
      "(density charge, routing obstacle and filler accounting follow; pins and legalization keep the full body), holds it "
@@ -1854,7 +1854,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute",
      "true",
      Synth_set_option::Kind::boolean,
-     "routability step at the end of placement (todo/livehd/2r-route.html): plan rounds route the converged placement "
+     "routability step at the end of placement: plan rounds route the converged placement "
      "on a tile grid, widen the cells of congested nets and resume global placement; the best measured round goes to "
      "the regular terminal legalizer. Remaining routing overflow is reported (qor.json, legroute_plan_selection.json); "
      "on a fixed die/core it never stops the run. On by default with placement (a two-layer stack routes on both "
@@ -2042,7 +2042,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with legroute: auto | true | false. true: the steering route's power-grid shapes shorter than a gcell (via "
      "landings) take tracks in proportion to the length they cover (one part of capacity_model=real, which sets it). "
-     "auto: the technology profile decides (sky130hd true, asap7 false: 3p-pnrflow p8)"},
+     "auto: the technology profile decides (sky130hd true, asap7 false)"},
     {"place.legroute.share_from_profile",
      "false",
      Synth_set_option::Kind::boolean,
@@ -2523,7 +2523,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route",
      "false",
      Synth_set_option::Kind::boolean,
-     "route the placed design as a last stage of this command (todo/livehd/3p-pnrflow.html): placement hands the router its "
+     "route the placed design as a last stage of this command: placement hands the router its "
      "wished positions and the router gives the cells their sites, so nothing legalizes before it. Needs full placement with "
      "timing and turns the native clock tree on (an imported floorplan keeps its own). The delivered DEF is the routed one"},
     {"route.work_limit",
@@ -2567,7 +2567,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.hold_repair",
      "true",
      Synth_set_option::Kind::boolean,
-     "with route: repair hold after the route on the routed RC (3p-pnrflow F2 b): chains of the smallest buffer between failing "
+     "with route: repair hold after the route on the routed RC: chains of the smallest buffer between failing "
      "endpoints and their driver, one shared chain at the start net (launch flop output or input port) of several failing "
      "endpoints, each delay bounded by the setup slack of the pins it delays; only the cut nets are routed again; a round is kept "
      "only with no new unrouted net or finding, better hold and setup WNS not below min(before, margin); route/post_hold.json"},
@@ -2615,7 +2615,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route.timing: a JSON profile {\"layers\": {\"M3\": {\"ground_ff_um\": g, \"coupling_ff_um\": c}, ...}, \"via_ff\": v}; "
      "each routed wire's capacitance is then g plus c times the occupied fraction of its two adjacent tracks (0 to 2), plus "
      "v per via, instead of the platform file's constant layer C (empty: off). ASAP7: the constant C is 0.87 to 1.36 times "
-     "RCX's (dense sha3 to sparse liteeth), the fitted profile within 3% on six designs (3p-pnrflow A4)"},
+     "RCX's (dense sha3 to sparse liteeth), the fitted profile within 3% on six designs"},
     {"route.sat_repair",
      "12",
      Synth_set_option::Kind::file,
@@ -2684,7 +2684,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.recover_total",
      "0",
      Synth_set_option::Kind::file,
-     "with route (3p-pnrflow router gap): search all recovery transactions may spend, in net budgets per net left; 0 keeps "
+     "with route: search all recovery transactions may spend, in net budgets per net left; 0 keeps "
      "the router's 0.5"},
     {"route.recover_expand",
      "0",
@@ -2760,7 +2760,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.detour_max",
      "3",
      Synth_set_option::Kind::file,
-     "with route (3p-pnrflow B3): a connection's path may be at most this many times the larger of its guide way and "
+     "with route: a connection's path may be at most this many times the larger of its guide way and "
      "the distance between its ends, plus one gcell; a longer path is a failure of the connection like the others "
      "(every pass and transaction is judged with it); 0: off. 3 since 2026-12-02 (owner): Sky130 sha3 over three placements 84/76/53 to "
      "115/95/108 MHz with unrouted, DRC and wire inside the spread (largest connection detour 74 times, now 3.0); 2 costs sha3 12 nets"},
@@ -2778,12 +2778,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.seed",
      "0",
      Synth_set_option::Kind::integer,
-     "with route (3p-pnrflow A1): salt of the router's main net order among nets whose order key ties; 0 keeps their "
+     "with route: salt of the router's main net order among nets whose order key ties; 0 keeps their "
      "input order (today's result), any other value a hashed order of the net index and the seed"},
     {"route.elastic",
      "0",
      Synth_set_option::Kind::file,
-     "with route (3p-pnrflow 2.5): in route-first, a net that failed on a pin of a settled cell moves that cell (or the "
+     "with route: in route-first, a net that failed on a pin of a settled cell moves that cell (or the "
      "cell at the other end of the failed connection) up to this many sites along its row, or one row up or down, inside "
      "its gcell; the cell's own nets are ripped and routed again after the failed net, kept only when it routes and none "
      "is lost (never a foreign net, never a cell with a critical routed net); 0: off"},
@@ -2794,7 +2794,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.verify_repair",
      "0",
      Synth_set_option::Kind::file,
-     "with route (3p-pnrflow D2): rounds of a last pass after the router's verify: the routed signal nets its geometry "
+     "with route: rounds of a last pass after the router's verify: the routed signal nets its geometry "
      "findings name (shorts, spacing, rect-only, cut spacing, minimum length) are ripped and routed again, and a round is "
      "kept only when the findings drop and no net is lost; 0: off"},
     {"route.ladder",
@@ -2821,7 +2821,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.wished",
      "false",
      Synth_set_option::Kind::boolean,
-     "one legalization (todo/livehd/3p-pnrflow.html): global placement, sizing, buffering and the resynthesis steps keep "
+     "one legalization: global placement, sizing, buffering and the resynthesis steps keep "
      "the positions global placement wished for, with no legalization or legal local move between them, and the final "
      "solve legalizes once, for the placed DEF. synth.route turns it on and leaves the legalization to the router"},
     {"place.wished_spread_new_only",

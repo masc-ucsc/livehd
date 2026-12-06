@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // legroute clock charge: the tracks a spine clock tree would take per tile, charged against the routing capacity
-// before the signal nets are routed (todo/livehd/2r-route.html, R7).
+// before the signal nets are routed.
 #include <algorithm>
 #include <cmath>
 #include <map>

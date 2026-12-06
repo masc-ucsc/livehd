@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 3c-chunking — Route cross-chunk branches in parallel</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">3c</strong> Route cross-chunk branches in parallel</h1>
+<p>Extend <code>lhd route chunk</code> so parallel workers can route local branches of a multi-pin data net through
+shared boundary tracks. Test whether this reduces route wall time on a fixed placement while preserving connectivity,
+DRC, and extracted timing.</p>
+
+<h2>Depends on</h2>
+<p>The existing chunk router, assembly, and whole-design verification in <code>lhd route chunk</code> and
+<code>lhd route verify</code>. <a href="../../lhd/README.md#detailed-routing">Routing commands</a></p>
+
+<h2>Subtasks — pending</h2>
+<ul class="subtasks">
+<li><strong>A — Route a multi-pin data-net tree across chunks.</strong>
+  <ul>
+  <li>Begin with one ASAP7 NVDLA partition on a saved legalized placement. The coordinator assigns a tree of
+  crossings rooted at the driver and records the layer, track, and metal extent at each crossing. Each worker
+  connects its local pins and boundary terminals, including feedthroughs in chunks with no local pins.</li>
+  <li>Assemble the branches on the original chip and verify complete pin-to-driver connectivity and spacing, via,
+  and enclosure rules across the seams. Roll back any replacement that fails verification.</li>
+  </ul>
+</li>
+<li><strong>B — Retry blocked crossings on alternate tracks.</strong>
+  <ul>
+  <li>Use the neighboring workers' occupied tracks and failed access points to propose a new crossing. Confirm it
+  on both sides, reroute only the affected branches, and verify the assembled result again. Keep the previous
+  route available until the replacement passes.</li>
+  </ul>
+</li>
+<li><strong>C — Compare with the current coordinator flow.</strong>
+  <ul>
+  <li>Use the same placement, technology, timing constraints, worker count, and routing effort. Report total wall
+  time, coordinator time, opens, DRC, extracted wirelength, and setup and hold. Advance only if the assembled
+  route preserves closure and timing and reduces wall time. Evaluate clocks after the data-net comparison.</li>
+  </ul>
+</li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet.</p>
+
+<h2>Prior measurements</h2>
+<p>The current router sends crossing nets to the coordinator. On five ASAP7 NVDLA controls, nets crossing a
+2×2 grid accounted for 13.38–40.90% of routed wire. Their share reached 83–90% on a 32×32 grid. The percentages
+count the entire routed tree of each crossing net. Two controls used partial routes.</p>
+<p>The pilot routed the halves of 40 sampled two-pin nets in separate workers. Assembly accepted 15 using
+estimated boundary tracks, 26 after reassigning failed crossings with neighboring-wire feedback, and 39 using
+tracks taken from a full-chip route. The pilot tested two-pin connectivity and geometry. Multi-pin routing and
+full-flow wall time remain to be measured. <a href="../../tools/routefirst/README.md#asap7-nvdla-placement-and-route-feedback">NVDLA measurements</a></p>
+</main>
+</body>
+</html>

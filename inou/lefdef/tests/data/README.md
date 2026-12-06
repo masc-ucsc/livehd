@@ -26,4 +26,4 @@ seven-cell files above stay as they are.
 
 `sky130hd_mux4.lef.fragment` holds `sky130_fd_sc_hd__mux4_1`, copied unchanged from the same
 `sky130_fd_sc_hd_merged.lef`. `pass/route/route_test.cpp` appends it to `sky130hd.lef` to replay the Minimax
-`_4087_/A2` pin escape (todo/livehd/3p-pnrflow.html, 0.3).
+`_4087_/A2` pin escape.

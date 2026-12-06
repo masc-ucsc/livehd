@@ -1,7 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// legroute plan: one global route of a placement on the tile grid, and what it says about routability
-// (todo/livehd/2r-route.html). The grid, the capacity, the clock charge, the router and the report; no gate decides
-// here whether the placement is accepted: the caller ranks the rounds it measured (Legroute_plan_report::residual).
+// Run one global route on the tile grid using its track capacity and clock charge. The caller ranks the measured
+// rounds using Legroute_plan_report::residual.
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -886,7 +885,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     return g.tile_of(pose.x + (swap ? macro.height : macro.width) * fp.dbu / 2, pose.y + (swap ? macro.width : macro.height) * fp.dbu / 2);
   };
   if (hints) {
-    // The gcell decisions the detailed router is bound to (todo/livehd/3p-pnrflow.html, B4): the grid, every routed
+    // The gcell decisions the detailed router is bound to: the grid, every routed
     // net's gcells (its pins' tiles and the tiles of its tree), every cell's gcell, and the use of each gcell.
     *hints        = {};
     hints->x0     = g.x0;

@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
   const auto               tech = ph::read_lef(lefs);
   auto                     fp   = ph::read_def(argv[1]);
   if (const char* path = std::getenv("TREE_LEDGER")) {
-    // The wire ledger's trees (3p-pnrflow A3), TREE_LEDGER=gcell.hints: per signal net of the DEF, a TSV row on stdout
+    // The wire ledger's trees, TREE_LEDGER=gcell.hints: per signal net of the DEF, a TSV row on stdout
     // with its HPWL, the tree the global route followed (from the hints; empty for a maze tree), the Prim-Dijkstra tree
     // (alpha 0.3, driver first) and FLUTE's shortest tree on the same pins, and the global route's length (edges times
     // the gcell side), all in DBU. Pins are LEF pin shape 0 centres; nothing is routed.

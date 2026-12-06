@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// R0 and R5 of todo/livehd/3f-flowsteps.html: the step table, manifests, entry checkpoints and the restart validation
+// Check the step table, manifests, entry checkpoints and restart validation
 // (options read before the step, file hashes, generations, binary), with no flow run.
 #include "flow_steps.hpp"
 

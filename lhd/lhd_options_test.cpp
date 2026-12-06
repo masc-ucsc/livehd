@@ -771,7 +771,7 @@ TEST(LhdOptions, WarpspaceIsRetired) {
   }
 }
 
-// legroute is opt-in and its option table is the minimal core's (todo/livehd/2r-route.html, step C): the options of
+// The legroute option table covers the routability planner. The options of
 // the removed SAT stages are unknown keys.
 TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
   const auto   listed = lhd::list_set_options();
@@ -996,7 +996,7 @@ TEST(LhdOptions, RetiredPartitionSpellingsAreRefused) {
   EXPECT_FALSE(lhd::retired_set_hint("synth", "place.mesh_variants").empty());
 }
 
-// The router experiments removed by todo/livehd/3p-pnrflow.html H1 are refused with a hint, and none is listed.
+// The router experiments retired from the flow are refused with a hint, and none is listed.
 TEST(LhdOptions, RetiredRouteExperimentsAreRefused) {
   const auto listed = lhd::list_set_options();
   for (const auto name : lhd::kRetiredRouteOptions) {
@@ -1018,13 +1018,18 @@ TEST(LhdOptions, RetiredRouteExperimentsAreRefused) {
   EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "route.work_limit"; }));
 }
 
-// The placement experiments removed by todo/livehd/3p-pnrflow.html H1 are refused with a hint, and none is listed.
+// The placement experiments retired from the flow are refused with a hint, and none is listed.
 TEST(LhdOptions, RetiredPlaceExperimentsAreRefused) {
   const auto listed = lhd::list_set_options();
   for (const auto name : lhd::kRetiredPlaceOptions) {
     SCOPED_TRACE(std::string(name));
     EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); }));
-    EXPECT_NE(lhd::retired_set_hint("synth", name).find("3p-pnrflow.html"), std::string_view::npos);
+    const auto hint = lhd::retired_set_hint("synth", name);
+    if (name == "place.legroute.stop_short") {
+      EXPECT_NE(hint.find("synth.place.legroute.continue_on_failure"), std::string_view::npos);
+    } else {
+      EXPECT_EQ(hint, "this placement experiment failed its keep test and was removed; drop the setting");
+    }
   }
   EXPECT_TRUE(lhd::retired_set_hint("synth", "place.legroute.pin_charge").empty());
 }
@@ -1052,7 +1057,7 @@ TEST(LhdOptions, RetiredPlaceTimeLimitsAreRefused) {
   }
 }
 
-// 3p-pnrflow B5 (owner, 2026-12-02): when the global router fails the flow stops; ONE flag, false by default, routes
+// Owner rule 2026-12-02: when the global router fails the flow stops; ONE flag, false by default, routes
 // anyway for debugging, and the two flags it replaces are refused with a hint naming it.
 TEST(LhdOptions, GlobalRouteFailureStopsByDefault) {
   const auto listed = lhd::list_set_options();

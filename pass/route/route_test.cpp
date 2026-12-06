@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// Rule checks of the track router on small Sky130HD frames (todo/livehd/3p-pnrflow.html, 0.1 and 0.3). The router is
+// Rule checks of the track router on small Sky130HD frames. The router is
 // internal to route.cpp; this test is compiled with it.
 #include "pass/route/route.cpp"
 
@@ -273,7 +273,7 @@ TEST(RouteRules, WideMet4PadKeepsTheSpacingFromWiresBesideIt) {
 }  // namespace
 
 namespace {
-// route.detour_max (3p-pnrflow B3): a path longer than detour_max times its reference (the distance between its ends,
+// route.detour_max: a path longer than detour_max times its reference (the distance between its ends,
 // plus 16 pitches without gcell hints) fails as "detour"; a loose bound routes the same net; the ratio is counted
 // either way.
 TEST(RouteRules, DetourBoundFailsALongerPath) {
@@ -452,7 +452,7 @@ TEST(RouteRules, OffTrackCellShapeKeepsTheSpacingFromAViaPadOnTheNextTrack) {
 }  // namespace
 
 namespace {
-// The verify's metal spacing and RECTONLY checks (3p-pnrflow D1) on violations written into a DEF, one per family the
+// The verify's metal spacing and RECTONLY checks on violations written into a DEF, one per family the
 // referee reports for real (check3.sh on 645 historic runs): an L1M1 pad 0.095 um from another net's M1M2 pad on the
 // next met1 track (Sky130 'Metal Spacing' net+net), a pad 0.095 um from a cell's met1 obstruction tab and 0.1 um from
 // a cell's met1 power pin (inst+net), and a jog across the tracks on a RECTONLY layer ('Rect Only'). Each has a clean
@@ -542,7 +542,7 @@ TEST(RouteVerify, JogAcrossTheTracksOfARectOnlyLayer) {
 }  // namespace
 
 namespace {
-// legalize_frame (3p-pnrflow p8, the verdict on the frame the router gets): off-site cells, two overlapping, take legal
+// legalize_frame: off-site cells, two overlapping, take legal
 // sites through the router's own legalizer (prelegal), no wire is routed, and the handed-over frame is unchanged.
 TEST(RouteLegalize, LegalizeFrameSeatsEveryCellWithoutWires) {
   const std::string comps

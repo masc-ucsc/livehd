@@ -109,20 +109,20 @@ struct Settings {
   int         recover_calls  = 512;  // route calls all the repairs of one failed net may make in a pass
   double      recover_expand = 8;    // and search expansions: this many times the per-call budget (0: no limit)
   double      recover_total  = 0.5;  // all the transactions: this many net budgets (recover_expand) per net left (0: no limit)
-  // recover_expansion_ratio (todo/livehd/3p-pnrflow.html, 0.7): all repair passes together may expand this many times
+  // recover_expansion_ratio: all repair passes together may expand this many times
   // the search states pass 0 expanded, a deterministic count (0: no limit).
   double      recover_expansion_ratio       = 0;
-  // The recovery tail (3p-pnrflow, Sky130 recovery). recover_expansion_after_retry: recover_expansion_ratio is measured
+  // The recovery tail. recover_expansion_after_retry: recover_expansion_ratio is measured
   // against pass 0 plus pass 1 (the retry pass, never capped) and limits the passes after pass 1 only (0: pass 0 alone,
   // all repair passes). post_atomic_stop: a non-transactional repair pass ends, and the passes with it, as soon as its
   // routed count, checked between rip-up chains, is this many nets below its start (0: never).
   int         recover_expansion_after_retry = 0;
   int         post_atomic_stop              = 0;
   int         post_atomic_terminals         = 0;  // hand a stalled best pass to pin-window repair if its open terminals fit
-  // 3p-pnrflow D2: rounds of one last pass after the verify (needs verify). The nets each geometry finding names are
+  // Rounds of one last pass after the verify (needs verify). The nets each geometry finding names are
   // ripped and routed again; a round is kept only when the geometry findings drop and no net is lost (0: off).
   int         verify_repair                 = 0;
-  // The clock stage (todo/livehd/3p-pnrflow.html, B3): only the clock nets are routed and only the cells on them take
+  // The clock stage: only the clock nets are routed and only the cells on them take
   // their sites; every other cell stays where it was. The flow then fixes those cells and wires for the routes after.
   bool        clock_stage                   = false;
   // The placer's macro halo in DBU (x, y): no cell of a row takes a site within this distance of a macro body (the
@@ -199,7 +199,7 @@ struct Settings {
   double      spread = 0;  // with prelegal: fill of a tile's free rows above which the cells' wished places spread out; 0 is off
   int         spread_rounds = 60;
   int         pin_tile      = 27;  // pins in a 32-track tile above which the extra cost starts (20 pins per um2 on ASAP7)
-  // A bound on detours (todo/livehd/3p-pnrflow.html, B3). detour_max: a connection's path may be at most this many
+  // A bound on detours. detour_max: a connection's path may be at most this many
   // times its reference length, the larger of its guide way (the global route's walk between its ends, with gcell
   // hints) and the distance between its ends, plus one gcell (or 16 pitches without hints); a longer path is a failure
   // of the connection ("detour") like the others, so every pass and every transaction is judged with it. 0: off.
@@ -209,7 +209,7 @@ struct Settings {
   // repair passes after the retry (a connected net with a long way is better than an open one; ASAP7 floonoc left one
   // reset net open after six attempts that each found a path). 0: the bound is never waived.
   int         detour_waive_after = 0;
-  // Search budget of long nets (todo/livehd/3p-pnrflow.html, Sky130 liteeth budget leftovers). budget_retry_mult: a
+  // Search budget of long nets. budget_retry_mult: a
   // connection whose search ended on its budget gets this many times the budget on its next attempts (deterministic; 1
   // or less: as before). guide_heur: a bound connection's heuristic is the larger of the distance to its aim and the distance along
   // its global route's gcells (less two gcells, a guided search whose bound can be off by part of a gcell per turn).
@@ -220,16 +220,16 @@ struct Settings {
   // inside its gcells widened by this many (with guide_heur, guided along them) before the unbound windows (0: off).
   bool        search_closed = false;
   int         leftover_tube = 0;
-  // seed (3p-pnrflow A1): salt of the tie order of the main net order; nets whose order key ties keep their input order
+  // seed: salt of the tie order of the main net order; nets whose order key ties keep their input order
   // with 0 (today's result) and a hashed order of (net index, seed) otherwise.
   uint32_t    seed          = 0;
-  // Elastic route and legalize (todo/livehd/3p-pnrflow.html 2.5): in route-first, a net that failed on a pin of a
+  // Elastic route and legalize: in route-first, a net that failed on a pin of a
   // settled cell moves that cell (or the cell at the other end of the failed connection) up to elastic sites along its
   // row or one row up or down inside its gcell, its own nets ripped and routed again, as a transaction kept only when
   // the failed net routes and no net is lost; elastic_moves sites at most per failed net. 0: off.
   int         elastic       = 0;
   int         elastic_moves     = 4;
-  // legalize_frame (3p-pnrflow, the verdict on the frame the router gets): after the setup, the row plan and the gcell
+  // legalize_frame: after the setup, the row plan and the gcell
   // binding, every floating cell takes its site in the router's net order through the router's own legalizer (settle,
   // the joint site choice) and the run ends there: no wire is routed.
   bool        legalize_only     = false;

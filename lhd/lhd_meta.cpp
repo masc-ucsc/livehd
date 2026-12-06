@@ -2182,7 +2182,7 @@ int exit_code_for(std::string_view error_class) {
     return 15;  // a restarted step asked for an earlier step (an area retry): rerun from that step
   }
   if (error_class == "unroutable") {
-    return 13;  // the global router failed (3p-pnrflow B5): the flow stopped before the detailed route; the
+    return 13;  // the global router failed: the flow stopped before the detailed route; the
                 // placement and its gate report are written. synth.place.legroute.continue_on_failure routes anyway.
   }
   return 1;  // internal, and any class not listed above

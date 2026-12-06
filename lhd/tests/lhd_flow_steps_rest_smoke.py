@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flow steps, group 4 (todo/livehd/3f-flowsteps.html): the front end and the early placement steps. A tiny placed and
+"""Checkpoint restart for the front end and early placement steps. A tiny placed and
 routed design runs once with lhd.steps=light, then restarts on its workdir:
   - --from pass.place.io_resynth (the mapped netlist, the IO store and the mapper options come from the entry) and
     --from pass.place (the timing seed's graph and weights, the IO flow) run to the end and give the same out.def,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""synth.route.hold_repair: hold repair after the route on the routed RC (todo/livehd/3p-pnrflow.html F2 b).
+"""synth.route.hold_repair: hold repair after the route on the routed RC.
 
 A tiny Sky130HD design routed twice from the same placement: without the repair, and with it at a hold target far
 above what the design has (300 ps), so endpoints fail and get delay chains. The repair must keep the route complete,

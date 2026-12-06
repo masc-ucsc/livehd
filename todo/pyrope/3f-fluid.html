@@ -9,252 +9,42 @@
 <body>
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
-<h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
-<p><span class="status">All planned work landed (2026-11-27 to 2026-12-01). LiveHD: subtasks K, A to I, L, M, the
-cleanup rounds CL/CL2/FP2, FIN, VP, VF, TG, TG2 and FM (empty registers, the invalid-read check, <code>Clear</code>,
-per-stage token valids, <code>fluid</code> lowering, fluid stages and the fluid flop, pipes inside fluid, clock gating and
-simulation from tokens, verification support: valid-qualified LEC, the randomized harness and fluid-flop jitter).
-lhdsuite: S1 to S12 (Rocket, BOOM, minion and fpu conversions, measured in S11). The details live in git history, the
-Pyrope reference (docs 04, 04b, 06b, 06c, 06d, 07, 08) and the lhdsuite READMEs; finished entries were removed from
-this page on 2026-12-01. What is left: the deferred items, the features documented but not implemented yet, and the
-open questions below.</span></p>
+<h1><strong class="item-id">3f-fluid</strong> Remaining Pyrope fluid work</h1>
+<p>Open work on fluid blocks, token validity and clear. The
+<a href="../../inou/prp/prp2lnast_fluid.cpp">fluid lowering</a> implements the handshake and stage storage.</p>
 
-<p>One rule set for what a call means when it is not made every cycle, and for work that takes more than one cycle.
-The <code>if</code> around a call says whether a new operation starts. Operations already in flight complete.
-A value that may be absent carries a valid bit that the compiler owns, so clock gates and simulation guards come
-from the source instead of from hand-written enable logic. <code>fluid</code> adds back pressure with the Liam
-rules.</p>
-
-<h2>Decisions (2026-11-27)</h2>
-<table>
-<tr><th>#</th><th>Topic</th><th>Decision</th></tr>
-<tr><td>R1</td><td>Scope of an absent value</td><td><strong>Per stage.</strong> The <code>if</code> around a call
-sets the valid of a new token. Only the logic between stage registers that reads the absent value is affected.
-Stage registers carry valid, state registers hold, and in-flight tokens complete. A stall is retry, not a false
-<code>if</code>. A single-stage <code>mod</code> still freezes, so the ruling of 2026-11-25 (a conditional
-<code>mod</code> call is clock gating, reset always active) is unchanged. Rejected: whole-lambda scope.</td></tr>
-<tr><td>R2</td><td>Reading an invalid value</td><td><strong>Waiting is fluid-only.</strong> Liam wait/restart
-applies only to <code>fluid</code> values, and <code>try</code> scopes it. In <code>comb</code>, <code>pipe</code>
-and <code>mod</code> an invalid read is a compile error where provable and a simulation and formal error otherwise.
-Synthesis may treat the value as X. No mux and no guard is added to the hardware, and the check must stay cheap.</td></tr>
-<tr><td>R3</td><td>Kill and flush</td><td><strong>One <code>clear</code>, which behaves like reset.</strong>
-Everything under a cleared lambda (registers and memories) sees it as a reset unless it opts out or binds a
-different clear. A <code>comb</code> has nothing to clear. The body can test it, like <code>if reset</code>.
-Selective and stage-specific kills stay explicit code. Rejected: a per-token hook, and no support at all.</td></tr>
-<tr><td>R4</td><td>How clear is wired</td><td><strong><code>Clear</code> is a type like <code>Clock</code> and
-<code>Reset</code></strong>, implicit unless declared. Binding by type, a minted <code>clear:Clear</code> input,
-auto-wiring to the caller's single <code>Clear</code>, <code>false</code> when there is none.
-<code>clear_pin=false</code> on a register is the opt-out; <code>clear_pin=other</code> binds another one.</td></tr>
-<tr><td>R5</td><td>Token-holding registers</td><td><strong><code>reg x:T = nil</code> starts empty.</strong> Reset and
-clear return it to invalid; the payload is never reset. A valid write fills it, <code>x = nil</code> empties it. No
-hardware when <code>.[valid]</code> is never read. A register that must stay raw says <code>reset_pin=false</code>.
-Writing an invalid value into such a register is legal (the bubble moves); writing one into a register with a
-reset value is the R2 error. Rejected: a separate marker attribute.</td></tr>
-<tr><td>R6</td><td>Fluid storage</td><td><strong>Explicit.</strong> A <code>fluid</code> boundary carries only
-the handshake, combinationally. Storage appears where the code asks with <code>stage</code>; on a fluid value
-that is a retry-aware register, the 2-entry fluid flop by default and a single register when no retry can reach
-it. Rejected: registering every fluid port (Liam 1.0) and letting the tool decide everywhere.</td></tr>
-<tr><td>R7</td><td><code>pipe</code> inside a retried path</td><td><strong>An error, fixed explicitly.</strong>
-<code>pipe[N]</code> keeps exact-N latency everywhere and never accepts retry. In fluid code a pipe token that
-could be dropped is reported like an invalid read. The designer stalls the pipe with a gated <code>Clock</code>,
-or starts an operation only when its result is sure to be accepted. Rejected for now: automatic stall and
-automatic credit buffering.</td></tr>
-<tr><td>R8</td><td>This round</td><td>Write the plan here and update the Pyrope reference. No implementation.</td></tr>
-<tr><td>Q1</td><td>Retiming a select (2026-11-28)</td><td>Retime only path glue: the if/merge muxes built from a call's
-path condition. A plain if-expression whose select and arms differ in cycle stays as today.</td></tr>
-<tr><td>Q2</td><td>Clear flood direction (2026-11-28)</td><td>Downward from binders only (a declared <code>Clear</code>
-input, or an explicit <code>clear=</code> at a call), never upward like reset.</td></tr>
-<tr><td>Q3</td><td>Clear on <code>async=true</code> (2026-11-28)</td><td>Clear is synchronous, also on an
-<code>async=true</code> register.</td></tr>
-<tr><td>Q4</td><td>Residual invalid-read check (2026-11-28)</td><td>A simulation ERROR that fails the test, reported once
-per site. Opt-out is the lambda attribute <code>validcheck=false</code>; Verilog-origin units skip the check.
-(As implemented in C and documented in 04-variables, the run-wide <code>--set sim.warn_undefined=false</code> also silences
-it; lhdsuite runs past the pre-existing <code>FastTageBase</code> invalid reads depend on that.)</td></tr>
-<tr><td>Q5</td><td>Invalid write into a reset register (2026-11-28)</td><td>A compile error only when provable.</td></tr>
-<tr><td>Q6</td><td>Fluid stage realisation (2026-11-28)</td><td>Decompose into ordinary Flops following
-<code>../fluid/examples/rtl/fflop.v</code> (no Fflop cell lowering). The attribute is spelled <code>retry</code>; the
-Fflop pin keeps its name.</td></tr>
-<tr><td>Q7</td><td>Tuple valid, side signals (2026-11-28)</td><td>A whole-tuple write sets one valid shared by its
-fields. Plain (non-fluid) inputs and outputs of a <code>fluid</code> are allowed as side signals that never abort.
-<em>Status (E review, 2026-11-28): the side-signal half is deferred, not dropped. The pinned grammar has no spelling for
-it (a port takes only <code>...</code>, <code>ref</code> or <code>reg</code>, and a port attribute <code>p:T::[…]</code>
-does not parse, and the re-pin of L to <code>d24e832</code> did not add one), so until one lands every data port is a token and only
-<code>Clock</code>/<code>Reset</code>/<code>Clear</code> ports (also through a type alias) are side signals. For a fluid
-tuple output, "written" means the whole tuple, or every field the stage writes by a field path.</em></td></tr>
-<tr><td>Q8</td><td>Arrays and loop registers (2026-11-28)</td><td><code>= nil</code> arrays keep no per-entry valid. A
-<code>reg</code> declared inside a loop body gets its own valid per instance.</td></tr>
-<tr><td>Q9</td><td>Valid and retry never depend on each other (owner ruling 2026-11-28)</td><td>On a port the two
-bits are independent: any combination is legal, and retry may be asserted with no token present (as
-<code>!ready</code>; a full fluid flop does it). So a <code>mod</code> that issues a request stalls on
-<code>valid and retry</code>, never on retry alone. Inside an inferred stage the two wires of a port never depend on
-each other: an output's valid leaves out its own retry, and an input's retry leaves out its own valid
-(<code>in.retry = abort or not read</code>, where the input's own missing valid is not an abort cause). finc:
-<code>a_retry = r_retry</code>. fadd: <code>a_retry = !b_valid || s_retry</code>,
-<code>b_retry = !a_valid || s_retry</code>, <code>s_valid = a_valid &amp;&amp; b_valid</code>. Chosen over
-<code>abort or not read</code> with the own valid kept (what E emits today, and the hand-written
-<code>../fluid/examples/rtl/join_test.v</code>) and over <code>in.valid and (…)</code>; all three agree whenever the
-input is valid. Subtask M.</td></tr>
-<tr><td>Q10</td><td>What a lambda may instantiate (2026-11-28)</td><td><code>comb</code>: only <code>comb</code>.
-<code>pipe</code>: only <code>comb</code>. <code>fluid</code>: <code>comb</code>, <code>pipe</code> (through
-<code>stage[N]</code>, under R7) and <code>fluid</code>; a <code>mod</code> call in a fluid body is a compile error.
-<code>mod</code>: any kind. Every data argument of a <code>fluid</code> call is an explicit <code>fluid</code> variable or
-port (<code>Clock</code>, <code>Reset</code> and <code>Clear</code> are exempt), and its result is bound with
-<code>fluid</code>.</td></tr>
-<tr><td>Q11</td><td>Raw fluid block (2026-11-28)</td><td>The override for Q10 is a lambda attribute in the family of
-<code>timecheck</code> and <code>validcheck</code>: <code>fluid f::[fluidcheck=false](…)</code>. The ports stay fluid, so
-callers see an ordinary fluid block. The body is raw: nothing is inferred and nothing waits, it follows the
-<code>mod</code> rules for fluid values (tests <code>.[valid]</code>, drives <code>.[retry]</code> and the output
-<code>.[valid]</code>), and it may instantiate a <code>mod</code> or a unit read from Verilog. A <code>try</code> block is an
-error there, the invalid-read check still applies, and keeping the protocol is the author's job. Rejected: an
-override at the call site inside an inferred stage (the compiler would have to guess whether the instance freezes
-when the stage aborts).</td></tr>
-<tr><td>R-A</td><td>Handshake attribute reads are observations (owner ruling 2026-11-29)</td><td>Reading
-<code>x.[valid]</code> / <code>x.[retry]</code> / <code>x.[fire]</code> never affects the inferred fluid behavior: a test creates no
-read/consume flag and never makes an input's retry depend on its own valid (nor an output's valid on its own retry).
-The user may set <code>x.[retry] = &lt;any expr&gt;</code> independently of valid (the common pass-through:
-<code>in.[retry] = out.[retry]</code>). Implemented as a structural cofactor (subtask RUL). Cross-checked against the
-hand-written fluid RTL of the MASC FPU.</td></tr>
-<tr><td>R-B</td><td>Clear during an accept (owner ruling 2026-11-29)</td><td>A token presented in the clear cycle is
-DROPPED (no retry), exactly like <code>fflop.v</code> (<code>dinRetry = shadowValid | reset</code>). Reverts the cleanup round's
-item 13 (218b993d3: a clear aborted every stage of the body through <code>___flclrab</code>, and fluid flops retried their
-input under the clear through <code>___flclr</code>).</td></tr>
-<tr><td>R-C</td><td>A register states its reset (owner ruling 2026-11-29)</td><td>A bare <code>reg x:T</code> with no
-initializer (also an output <code>-&gt; (reg q:T)</code>) is the compile error <code>reg-needs-init</code>; the hint offers
-<code>= nil</code> (empty register), <code>= &lt;value&gt;</code> (reset value) and the raw spelling
-<code>reg x:T:[reset_pin=false] = 0sb?</code>. The Pyrope writer (also for Verilog-origin units) emits the raw form. Every
-inou/prp fixture is fixed; lhdsuite is surveyed and a rewrite script is provided, lhdsuite itself is not edited.</td></tr>
-<tr><td>R-D</td><td>Token-region simulation default (owner ruling 2026-11-29)</td><td>Explicitly approved default change:
-<code>--set sim.tune.region</code> defaults to <code>auto</code> (was <code>off</code>). Measured on minion, dino, gemmini, picorv32 and
-matched_filter (no design regresses beyond noise).</td></tr>
-</table>
-
-<h3 id="model">The model in one place</h3>
-<table>
-<tr><th>Kind</th><th>Latency promise</th><th>Output may be retried</th><th>Stage register</th><th>When no new token arrives</th></tr>
-<tr><td><code>comb</code></td><td>0</td><td>same stage as the caller</td><td>none</td><td>nothing to do</td></tr>
-<tr><td><code>pipe[N]</code></td><td>exactly N</td><td>never</td><td>one register and a valid bit</td><td>in-flight tokens complete; each stage clocks only for a valid token</td></tr>
-<tr><td><code>fluid</code></td><td>none (latency-insensitive)</td><td>yes</td><td>only where <code>stage</code> asks; fluid flop by default</td><td>in-flight tokens complete, or are held by retry</td></tr>
-<tr><td><code>mod</code></td><td>per output, <code>@[N]</code></td><td>raw wires</td><td>explicit <code>reg</code></td><td>a single-stage body freezes; a multi-stage body follows its tokens</td></tr>
-</table>
-<p>One fact drives clock gating and simulation skipping: a lambda has work in a cycle only if an input token is
-valid or a register it owns holds a valid token.</p>
-
-<h2>Left</h2>
-<h3>Deferred</h3>
+<h2>Subtasks — pending</h2>
 <ul class="subtasks">
-<li><strong>J — merge, split and retime of fluid/pipe stages.</strong> Owner 2026-12-01: deferred. A comb-body
-<code>pipe[N]</code> keeps its <code>N</code> flops at the outputs and <code>lhd synth</code> does not move them (docs 15-tbd,
-Retiming); a design that needs the split writes explicit stage registers in the body (lhdsuite boom4 <code>FmaPipe</code>:
-2500 to 1878 ps). Measured 2026-12-01 on a 64-bit <code>FmaPipe</code> wrapper (latency 4, asap7): comb body 280 flops /
-3057 ps, explicit stages 543 / 1863 ps; the opt-in <code>synth.flatten=true</code> + <code>pass.abc.flow</code> with
-<code>dretime</code> moves no flop (the flops are region boundaries and the 2opt-freq E ruling keeps <code>dretime</code> out
-of the built-in flows). Also under J: automatic credit buffering for a <code>pipe</code> in a fluid path (R7 option C).</li>
-<li><strong>Fluid-flop recognition, what is left.</strong> Done (livehd 635d80657 + this change): an instance whose def
-is a fluid-flop family or is named "fluid" becomes an <code>Fflop</code> cell only after <code>lhd lec</code> proves the def
-equivalent to fflop.v (pass/lec/fflop_verify); the negedge <code>stage_flop_retry</code> is proven per instance when every
-input it samples at the fall comes from a posedge flop or a fluid flop (owner 2026-12-01), with registered I/O and its
-negedge flops retimed; <code>lhd lec</code> collapses an instance only when both sides verify it. Post-synthesis: a
-flattened Pyrope fluid netlist keeps <code>t1_s.q[i]</code>/<code>.shadowq[i]</code>/<code>.shadowValid</code>/<code>.priv_qValidla2</code>
-and proves against the RTL in 0.1 s; a hierarchical netlist proves against its own RTL. Since then (latch build, netlist bodies): the latch build is lowered (latch pairs and q_enable become posedge
-flops) and proven, and a netlist stage of library cells is flattened from the <code>--lib</code> models and proven (a
-synthesized retry-stage pipe proves against the fflop.v pipe). Left: grouping the flops of a netlist that kept no
-stage instance (only names <code>&lt;inst&gt;.q</code> etc. survive) back into a fluid flop. Scope (owner answer (a)): only stages with fflop.v's behaviour; one-entry buffers with a combinational ready
-(Chisel <code>Queue(1, pipe=true)</code>, <code>ElasticReg</code>) are not fluid flops.</li>
-</ul>
-<p><strong>Measured 2026-12-01 (lhd d1425ee16).</strong> mixed_soc, 36k cycles, same harts: pre-fluid tree c0cc1d0
-6.30-6.42 s, lhdsuite HEAD 5.24-5.37 s (-17%, same checksum). BOOM alone (100k cycles) does not get faster: sim.run
-600-640 ms with <code>sim.tune.region=auto</code>, 612-618 ms with <code>off</code>, 599-603 ms with
-<code>sim.tune.profile=on</code>. The kernel profile (<code>eval_kernels.txt</code>) explains it: six kernels run on every
-cycle and take about 94% of the time (157, 117, 81, 75, 56 and 42 ms of 587 ms), while the token-gated kernels are already
-skipped (0 to about 9,800 evaluations of 100k) and are tiny. A busy out-of-order core has little idle to skip. The one
-idle block was the FP pipeline (56 ms, every cycle): lhdsuite 627fe1e clocks it only from the first FP input on (exact: the
-pipeline is empty until then), BOOM sim.run 600-610 -&gt; 561-576 ms with the same checksum; mixed_soc is within noise. The
-rest is general LLVM-sim code quality, not fluid gating. Rocket pyrope2 is flat (31-33 ms per 100k cycles, c0cc1d0 vs
-HEAD); minion pyrope2 retires the same program (retired=41321) in 415-436 ms before the S9b token gates (60ded9c) and
-407-412 ms at HEAD, within noise.</p>
-<h3>Documented, not implemented yet</h3>
-<p>Each is a row of docs <code>15-tbd.md</code> and a TBD mark where it is described.</p>
-<ul>
-<li>The parts of <code>fluid</code> lambdas not lowered yet: a fluid lambda TYPE (a port, field, alias or return of type <code>fluid(…) -&gt; (…)</code>), a <code>fluid mut</code> inside a <code>fluid</code> body, a plain (non-token) data port of a <code>fluid</code> lambda (decision Q7: no spelling yet), and the <code>mod</code>-side protocol checks (an ignored request retry, the <code>.[fire]</code> guard of a consuming effect, a stable payload under <code>valid and retry</code>)</li>
-<li>A fluid stage storing an untyped tuple-valued call result in a <code>mod</code></li>
-<li>The invalid-read check outside <code>fluid</code>: the FORMAL half, and the commit points not checked yet</li>
-<li>Hidden valid ports on units read from Verilog and on <code>fluid</code> units</li>
-<li><code>fluid[lat=…, ordered=…]</code>: accepted and ignored with a TBD warning (owner 2026-12-02); <code>lat</code> bounds the pipeline stages and <code>ordered</code> keeps token order for a fluid repipeline pass that does not exist yet</li>
-<li><code>fluid p = f(…)</code> with a <em>re-exported</em> <code>comb</code> f: an error (<code>fluid-bind-not-fluid</code>), write <code>fluid stage[1] p = f(…)</code>. Done 2026-12-02: a comb of the same file and one imported from the unit that defines it (<code>import("lib.f")</code>, <code>lib.f(…)</code>, read from the exporter's source, with the importer's cache following the exporter's kind); the one-tuple-output value binding for every callee kind, and <code>p.r.v</code> is the error <code>call-value-field</code></li>
-<li><code>clear_pin=false</code> opt-out on memories (not fully done). Done 2026-12-02: a <code>clear=</code> at a call drops that call's tokens also when the callee has no clearable state</li>
-<li>The <code>mod</code> form of <code>fluid stage[N] t = a</code> outside the supported cases (subtask F implements the
-spelling inside a <code>fluid</code> body; FM a stage in a <code>mod</code> or a raw block).</li>
+<li><strong>J — merge, split and retime fluid and pipe stages (deferred).</strong>
+Keep the exact latency of a <code>pipe[N]</code>. Explore automatic stage placement and automatic
+credit buffering for a fixed-latency pipe in a retried path.</li>
+<li><strong>Recognize flattened fluid flops in LEC.</strong> Recover a stage from its surviving
+<code>&lt;instance&gt;.q</code>, <code>.shadowq</code> and valid-register names when no stage instance survives.
+Require proof of <code>fflop.v</code> behavior before collapsing the stage.</li>
+<li><strong>Lower the remaining fluid declarations.</strong> Support fluid lambda types in ports,
+fields, aliases and returns. Implement <code>fluid reg</code> and allow <code>fluid mut</code> in an inferred
+<code>fluid</code> body. Define the syntax and call rules for plain data side ports.</li>
+<li><strong>Infer more fluid stage payload types.</strong> Allow a <code>mod</code> to store an
+untyped tuple-valued call result in a fluid stage. Infer the payload type of untyped stages for imported
+fluid call results where the export provides enough type information. An explicit
+<code>fluid stage[N] t:T = r</code> supplies the type in both cases.</li>
+<li><strong>Resolve re-exported <code>comb</code> callees.</strong> Let <code>fluid p = f(…)</code>
+infer the stage when <code>f</code> reaches the caller through a re-export. The explicit
+<code>fluid stage[1] p = f(…)</code> form supplies the stage today.</li>
+<li><strong>Implement <code>fluid[lat=…, ordered=…]</code>.</strong> Use <code>lat</code> to bound the
+stage count and <code>ordered</code> to preserve token order in the repipelining pass.</li>
+<li><strong>Check fluid protocol obligations in <code>mod</code>.</strong> Diagnose ignored request retry
+and consuming effects that lack a <code>.[fire]</code> guard. Extend payload-stability checking under
+<code>valid and retry</code> beyond the simulation check for payloads from the unit's own registers.</li>
+<li><strong>Diagnose an unbuffered fork that feeds a join.</strong> Two atomic outputs feeding the
+same combinational join can create a cycle between their valid and retry signals. Lowering reports a generic
+combinational loop. Suggest carrying both fields in one token or inserting a <code>fluid stage</code>. The existing
+<code>fluid-join-exclusive</code> warning covers mutually exclusive outputs.</li>
+<li><strong>Finish invalid-read coverage.</strong> Carry invalid-read checks into formal verification,
+cover the remaining commit sites, and extend hidden valid-port propagation across Verilog-origin and
+<code>fluid</code> boundaries.</li>
 </ul>
 
-<h2>Open questions</h2>
-<p>Answered on 2026-11-28 and moved to the Decisions table: plain inputs of a <code>fluid</code> (Q7),
-<code>retry</code> or <code>stop</code> (Q6), memories (Q8), the opt-out name and severity of the invalid-read check
-(Q4), clear on <code>async=true</code> (Q3), and valid granularity (Q7). Answered later: a bare <code>reg x:T</code>
-is a compile error (owner 2026-11-29), and a token presented in a clear cycle is dropped like <code>fflop.v</code> (R-B, 2026-11-29).</p>
-<ul>
-<li><strong>Fluid values in a <code>mod</code>.</strong> The reference says a <code>mod</code> never waits: it
-tests <code>.[valid]</code> or <code>.[fire]</code> and drives <code>.[retry]</code> itself, and only <code>fluid</code> bodies
-infer the handshake. This reading of R2 was not asked.</li>
-<li><strong>Fork into a join with no storage (found in review, not asked).</strong> A stage with two fluid outputs
-makes each valid depend on the other's retry (atomicity). A join fed directly by both makes each retry depend on the
-other's valid. Composed combinationally that is a loop (<code>x.valid</code> = … <code>and x.valid</code>) whatever
-the form of the input retry (Q9). It needs a diagnostic that asks for one tuple output (one transaction) or a
-<code>fluid stage</code> on the path, rather than a generic combinational-loop report.</li>
-<li><strong>Side signals against Q10.</strong> Q7 allows plain inputs and outputs on a <code>fluid</code> as side
-signals that never abort. The reference (chapter Lowering) says every data port of a <code>fluid</code> is a token and
-only <code>Clock</code>, <code>Reset</code> and <code>Clear</code> are side signals, there is no spelling for a plain
-port, and Q10 says every data argument of a <code>fluid</code> call is a fluid variable or port. Asked 2026-11-28.</li>
-<li><strong>Clear details.</strong> Is a token presented in the clear cycle dropped (as <code>fflop.v</code>
-does) or held (as it does under reset)? (Clear on an <code>async=true</code> register is decided: synchronous,
-Q3.) Decided by the coordinator on 2026-11-28 (cleanup round, item 13), pending owner confirmation: held. <strong>Owner ruling R-B (2026-11-29): dropped, exactly like <code>fflop.v</code>; item 13 is reverted (subtask RUL).</strong> An
-inferred fluid body ORs its clear into every input retry and a fluid flop retries its input under a clear as under
-reset (<code>dinRetry = shadowValid or reset or clear</code>, the clear that empties it), so a producer never believes a dropped token was taken;
-this departs from <code>fflop.v</code>. Confirm.</li>
-<li><strong>Explicit retry.</strong> Liam infers retry. The reference keeps an explicit
-<code>x.[retry] = cond</code> as an override, as it does for valid; confirm.</li>
-</ul>
-
-<h2>Design notes</h2>
-<h3 id="liam">Liam rules and the generated handshake</h3>
-<p>From the thesis on fluid pipelines and Pyrope 1.0 (Liam, MEMOCODE 2017). A stage is the logic between stage
-registers.</p>
-<ul>
-<li><strong>Atomicity.</strong> A stage that completes updates everything it touched: outputs written become
-valid, registers written update, inputs read are consumed.</li>
-<li><strong>Abortion.</strong> A stage aborts when it reads an invalid input or writes an output with back
-pressure.</li>
-<li><strong>Consumption.</strong> Valid inputs are held until consumed.</li>
-<li><strong>Isolation.</strong> An aborted stage consumes nothing, produces nothing, changes nothing.</li>
-</ul>
-<pre><code>abort     = (some input read and not valid) or (some output written and retried)
-out.valid = written and not abort   (out's own retry does not count as an abort)
-in.retry  = abort or not read       (in's own missing valid does not count as an abort, Q9)
-reg write = written and not abort</code></pre>
-<p>The thesis says valid/stop; the group uses valid/retry because the fluid flop registers the retry
-(<code>dinRetry</code> is the registered <code>shadowValid</code>), so it never chains combinationally across
-stages. A fluid port is wire-compatible with valid/ready: <code>retry = !ready</code>.</p>
-
-<h3>Evidence from the thesis</h3>
-<ul>
-<li>The fluid RISC-V cores sit on roughly the same area and delay curve as hand-written ones (VScale, PicoRV32,
-RI5CY, Zero-riscy): the control is 1-bit logic, much of it is optimized away, and the rest replaces ready/valid
-logic a designer writes anyway.</li>
-<li>Merging stages turns 4 to 6 stage cores into 1 to 3 stage cores from the same source.</li>
-<li>Collapsing four stages into one gave about 3.7x in simulation, within 40% of Spike, without cycle accuracy.</li>
-<li>The fluid flop holds two data registers (<code>q</code> and <code>shadowq</code>), which is why R6 keeps
-storage explicit and why a single register is emitted wherever no retry can arrive.</li>
-<li>The thesis does not cover kill or flush.</li>
-</ul>
-
-<h3>References</h3>
-<ul>
-<li>Fluid repository (<code>../fluid</code>, masc-ucsc/fluid): <code>examples/rtl/fflop.v</code>,
-<code>join_test.v</code>, <code>src/main/scala/elastic-reg.scala</code>, <code>docs/slides.pdf</code>.</li>
-<li>Thesis sources: <code>/Users/renau/projs/papers/ucscthesis/blake</code> (<code>language/paradigm.tex</code>,
-<code>language/implementation.tex</code>, <code>transform/</code>).</li>
-<li>Fluid Pipelines: Elastic Circuitry meets Out-of-Order Execution, ICCD 2016; Fluid Pipelines: Elasticity
-without Throughput Penalty, IWLS 2016; Liam: An Actor Based Programming Model for HDLs, MEMOCODE 2017.</li>
-</ul>
 </main>
 <footer><a href="../index.html">← All tasks</a> · LiveHD TODO · <code>pyrope</code></footer>
 </body>

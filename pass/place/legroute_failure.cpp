@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// "The global router fails" (todo/livehd/3p-pnrflow.html B5): the one definition, see legroute.hpp.
+// "The global router fails": the one definition, see legroute.hpp.
 #include <algorithm>
 #include <format>
 #include <string>

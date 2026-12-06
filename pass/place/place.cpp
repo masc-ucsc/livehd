@@ -3116,7 +3116,7 @@ void refresh_floorplan_view(View& v, const View& baseline, Result& state, const 
   }
 }
 // Routing-track correction belongs between macro legalization and row packing.
-// Macro tile snap (with legroute; todo/livehd/2r-route.html): a movable macro's halo
+// Macro tile snap (with legroute): a movable macro's halo
 // frame starts on a corner of the legroute tile grid (2 x the widest flop, two rows) so the tiles around it stay
 // whole; the track alignment that follows moves it by less than a pitch. Fixed macros keep their custom location,
 // and a snap that leaves the rows or overlaps another macro's halo frame is skipped.
@@ -9255,7 +9255,7 @@ bool wished_positions(const Options& options) {
 }
 void check_placed_legality(const Result& result, const Options& options) {
   if (options.route_handoff) {
-    return;  // the router owns the sites: until it has run the placement is not legal (todo/livehd/3p-pnrflow.html)
+    return;  // the router owns the sites: until it has run the placement is not legal
   }
   if (options.wished && !result.cells_legal) {
     return;  // wished positions between steps: the one legalization is the final solve's
@@ -12500,7 +12500,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       make_arrays(v, tech);
     }
     control.legalize = options.full && !terminal_active;
-    // Wished positions (todo/livehd/3p-pnrflow.html): with the router to own the sites, a placement that optimization
+    // Wished positions: with the router to own the sites, a placement that optimization
     // follows keeps its cells where global placement wished them. Macros are still legalized (the existing macro-only
     // mode, which keeps the before-legalization hooks), cells are not.
     const bool wished           = wished_positions(options);
@@ -14961,7 +14961,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         }
       }
     };
-    // The plan rounds (todo/livehd/2r-route.html): one round routes the converged placement on the tile grid
+    // The plan rounds: one round routes the converged placement on the tile grid
     // (legroute_plan), and where the route does not fit it widens the cells of the congested nets (x only, by the
     // measured pressure, the most timing-critical cells keep their size) and resumes global placement from the
     // converged pose; the widths come back afterwards. Every round is measured before it can replace the incumbent.
@@ -15486,7 +15486,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         added *= scale;
       }
       {
-        // Hard feasibility (3p-pnrflow I-a): a widened cell stays within half the core width. GP rejects a movable
+        // Hard feasibility: a widened cell stays within half the core width. GP rejects a movable
         // node wider than the core ('movable node does not fit core'), which the synth driver read as a core too dense
         // and answered with an area retry of the whole flow (NVDLA p: a cell widened x410, 1.10 of the core width).
         const double half_core = .5 * (l.xh - l.xl);
@@ -15972,7 +15972,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         const auto m = tech.macros.find(c.macro);
         return m != tech.macros.end() && ph::hard_macro(m->second);
       });
-      // Short of tracks (3p-pnrflow B5): in both directions, overflow on at least short_edges of the direction's gcell
+      // Short of tracks: in both directions, overflow on at least short_edges of the direction's gcell
       // edges and a routed demand over capacity of at least short_demand (the whole grid is short, not a pocket), or a
       // tenth of the nets without a route. One direction is not enough: ASAP7 sha3 placements with H at 0.86 to 0.91 and
       // 43 to 47% of the H edges over (V 0.47) routed every net; every Sky130 sha3 run (134 to 538 unrouted) has both
@@ -16786,7 +16786,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         }
       };
       if (options.route_handoff) {
-        // The router gives the cells their sites (todo/livehd/3p-pnrflow.html): the wished positions go out as they are,
+        // The router gives the cells their sites: the wished positions go out as they are,
         // except tie cells, which go beside their one load (a tie left where it was seeded can be millimetres away).
         for (size_t i = 0; i < v.cells.size() && i < frame.components.size(); ++i) {
           v.cells[i].place = frame.components[i].place;  // the frame is the solved placement; the view follows it

@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Post-route in-place sizing on routed RC (todo/livehd/3p-pnrflow.html, B9, first version).
+// Post-route in-place sizing on routed RC.
 //
 // After the route and its extraction, the drivers that break max transition or max capacitance on the routed RC, and
 // the drivers of the worst setup paths, get a larger cell of the same function that fits where the old one sits (the

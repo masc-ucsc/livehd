@@ -5,8 +5,7 @@ actually did. It reads a routed DEF and the router's DRC report, builds label
 maps from the routed wires, and scores an estimate against them. It is the only
 check in this repository that compares an estimator with real OpenROAD routing.
 
-It contains no model and trains nothing. The decision to keep it is R2 in
-[2r-route](../../todo/livehd/2r-route.html).
+The scorer works with estimates from the placer's [routing models](../../docs/placer.html#route).
 
 ## What it measures (label definition v1)
 

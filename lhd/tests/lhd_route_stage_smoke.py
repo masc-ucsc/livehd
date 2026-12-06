@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""synth.route: routing as the last stage of lhd synth, from the placement's wished positions (3p-pnrflow)."""
+"""synth.route: routing as the last stage of lhd synth, from the placement's wished positions."""
 import json
 import os
 from pathlib import Path

@@ -194,7 +194,7 @@ TEST(Placement, ExperimentalBoundaryRefinementsRunOnlyAtTheFinalStage) {
   }
 }
 
-// todo/livehd/2r-route.html B3/R13: on a fixed core the plan rounds never end the run. The best measured round is
+// On a fixed core the plan rounds never end the run. The best measured round is
 // kept, what the router could not fit is reported, and the regular terminal legalizer legalizes it. A generated
 // core that may grow still restarts at a lower utilization.
 TEST(Placement, LegrouteKeepsItsBestRoundOnAFixedCoreAndReportsTheRemainingOverflow) {

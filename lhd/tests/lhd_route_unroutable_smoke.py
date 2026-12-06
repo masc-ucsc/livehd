@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""synth.route stops when the global router fails (todo/livehd/3p-pnrflow.html B5, owner rule 2026-12-02).
+"""synth.route stops when the global router fails (owner rule 2026-12-02).
 
 A tiny design with an impossible global-route demand (the plan may use 5% of each gcell edge's tracks, and no core
 growth is allowed) fails the global route: by default the flow stops before the detailed route with error class

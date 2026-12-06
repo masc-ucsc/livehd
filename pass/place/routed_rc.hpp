@@ -26,7 +26,7 @@ struct Route_rc_pin {
 // capacitance: with Route_technology_rc::coupling_ff_um and these tracks, a wire's capacitance per micron is its layer's
 // ground part plus the coupling part times the occupied fraction of its two adjacent tracks (0 to 2). On ASAP7 the
 // constant layer C of the platform file is 0.87 to 1.36 times RCX's on routed nets (dense sha3 to sparse liteeth); the
-// occupancy model is within 3% on six designs (3p-pnrflow A4).
+// occupancy model is within 3% on six designs.
 struct Route_tracks {
   struct Line {
     std::vector<std::tuple<int64_t, int64_t, uint32_t>> spans;  // lo, hi, net index

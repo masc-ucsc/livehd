@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// What the global router (legroute.global) hands the detailed router (todo/livehd/3p-pnrflow.html, B4): its grid, the
+// What the global router (legroute.global) hands the detailed router: its grid, the
 // gcell of every cell, the gcells every net's global route crosses, and the use of every gcell against its capacity.
 // Route-first is bound to them; what it cannot do inside them is reported per gcell for the next global-route round.
 #pragma once

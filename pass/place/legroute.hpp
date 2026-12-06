@@ -15,7 +15,7 @@
 #include "inou/lefdef/tech_profile.hpp"
 
 namespace livehd::placement {
-// legroute: the routability step at the end of placement (todo/livehd/2r-route.html). What exists today is its
+// legroute: the routability step at the end of placement. What exists today is its
 // minimal core: a tile grid with per-layer track capacity, a clock charge, a negotiated global router with optional
 // FastRoute pattern seeds, and congestion maps. legroute_plan() routes one placement on that grid and reports what
 // does not fit; the caller (place.cpp) alternates it with cell inflation and resumed global placement, keeps the best
@@ -27,7 +27,7 @@ struct Legroute_options {
   // the widest movable cell). A larger gcell gives the detailed router more room around a bound route and cell site,
   // and makes every global route faster; it also hides congestion inside the gcell.
   unsigned tile_rows = 4, tile_flops = 2;  // 4 x 2: user 2026-11-30 (faster, more room for the bound router)
-  // Pin-aware capacity (todo/livehd/3p-pnrflow.html, B2): a connected standard-cell pin takes room on the two lowest
+  // Pin-aware capacity: a connected standard-cell pin takes room on the two lowest
   // routed layers of its gcell, a landing with a stub of pin_stub pitches of the crossing layer on each, as a fraction
   // of a track across the gcell; pin_charge scales it (0: pins are free, as before). The nets that fail in the detailed
   // route on Sky130 end on pin-dense cells in pin-dense gcells; with the charge the global router keeps through routes
@@ -54,14 +54,14 @@ struct Legroute_options {
   // set so that about 5% of the gcells of its benchmark placements reach them).
   double   cell_density_limit = 0.9;
   double   internal_pin_limit = -1, external_pin_limit = -1;
-  // Soft local limits (todo/livehd/3p-pnrflow.html, "the gate comes first", G1, I-a): the per-gcell terms above (hard
+  // Soft local limits: the per-gcell terms above (hard
   // pins, cell density, internal and external pins) stay measured and reported and still steer the loop's spreading,
   // but leave the residual that decides whether the plan passes (Legroute_plan_report::residual). false: they count.
   // local_soft_keep_hard: the hard pins still count (Sky130: the gcells with many hard pins hold the unrouted nets).
-  // Default keep_hard_pins (2026-12-02, L4 package of 3p-pnrflow phase 4/6).
+  // Default keep_hard_pins (2026-12-02).
   bool     local_soft = true, local_soft_keep_hard = true;
   bool     spread_full_pins = false;  // propose local moves for movable cells in gcells over real pin capacity
-  // The gate's final local repair (todo/livehd/3p-pnrflow.html, gate convergence): with repair_moves > 0 the plan also
+  // The gate's final local repair: with repair_moves > 0 the plan also
   // proposes (Legroute_plan_report::repairs) up to that many cell moves out of the gcells over a REAL pin or cell-density
   // capacity, each cell to the nearest gcell within repair_reach gcells (4x when none is) that has 3/4 of its sites free
   // and stays within both capacities (its own pins per site, and the 5 x 5 cell density of every gcell around it).
@@ -79,7 +79,7 @@ struct Legroute_options {
   bool     clock_charge        = true;
   unsigned rib_tiles           = 4;
   double   crit_window_ps      = 200;  // nets this close to WNS route first (criticality 1 at WNS, 0 at WNS + window)
-  // What the detailed router could not do, per gcell (todo/livehd/3p-pnrflow.html, B7): gcell index (row * cols + col)
+  // What the detailed router could not do, per gcell: gcell index (row * cols + col)
   // and the tracks to take out of that gcell's capacity in both directions, so the next global route sends fewer nets
   // through it. From the router's gcell report (route/gcell_fail.tsv).
   std::vector<std::pair<int, int>> gcell_cuts;
@@ -107,7 +107,7 @@ struct Legroute_options {
   // from (Sky130HD liteeth: 466 nets disconnected). Macro bodies keep their own per-layer blocking. false: placement only.
   bool     exclusions_block_routing = false;
   // Power-grid shapes shorter than the gcell along a layer's tracks (via-stack landings, fill) take each track they
-  // cover in proportion to the length they cover (todo/livehd/3p-pnrflow.html, p5g). false: a landing takes its whole
+  // cover in proportion to the length they cover. false: a landing takes its whole
   // tracks across the gcell (Sky130: 1.6 um met3 landings under every met4 stripe left met3 72% of its tracks).
   bool     pg_partial_tracks        = false;
   // pg_partial_tracks from the technology profile (Tech_profile::legroute_pg_partial_tracks; place.legroute.
@@ -203,7 +203,7 @@ struct Legroute_plan_report {
   size_t             density_gcells = 0, internal_pin_gcells = 0, external_pin_gcells = 0;
   // Legroute_options::local_soft: the per-gcell terms are reported but not in the residual
   bool               local_soft = false, local_soft_keep_hard = false;
-  // The per-gcell terms at their REAL capacity (todo/livehd/3p-pnrflow.html B5, owner rule 2026-12-02): 1.0 is a gcell
+  // The per-gcell terms at their REAL capacity (owner rule 2026-12-02): 1.0 is a gcell
   // that cannot hold what is in it, unlike the comfort limits above (about the 95th percentile of routable placements),
   // which only steer the rounds. Cell density: the cell area that overlaps the 5 x 5 gcells around the gcell (each cell
   // split over the gcells it covers; the terminal legalizer's reach from a global placement) over their placeable area. Pins: the gcell's connected cell pins per placeable site (one pin per site
@@ -264,7 +264,7 @@ struct Legroute_congestion {
   size_t              signals = 0, unrouted = 0, search_limited = 0;
 };
 Legroute_congestion resample_legroute_congestion(const Legroute_congestion&, const physical::Rect&, int cols, int rows);
-// The cut check of the gate (todo/livehd/3p-pnrflow.html, 2.2): is the overflow of a measured route something cell
+// The cut check of the gate: is the overflow of a measured route something cell
 // inflation can clear, or is it bound by the whole grid or by a die bisection? Net boxes are in gcells (xl, yl, xh,
 // yh, inclusive). A net whose box spans a column boundary needs at least one horizontal track across it, so the nets
 // over the tracks of the worst boundary (column or row) bound every placement with this net-to-side partition, and
@@ -280,7 +280,7 @@ struct Legroute_cut_check {
   double hot_share = 0;  // share of gcells at or over 1 on H, V or the gcell limits (hard_pin_use)
 };
 Legroute_cut_check   legroute_cut_check(const Legroute_congestion&, const std::vector<std::array<int, 4>>& net_boxes);
-// Is the plan short of tracks (todo/livehd/3p-pnrflow.html, B5)? In both directions, overflow on at least short_edges
+// Is the plan short of tracks? In both directions, overflow on at least short_edges
 // of the direction's gcell edges and a routed demand over capacity (whole grid) of at least short_demand, or a tenth of
 // the nets without a route. Without a cut check (cut == nullptr: no tile map) the demand ratios count as 1. fit_um2:
 // the grid's area grown until the worst demand ratio reaches short_demand and the worst cut fits (both fall with the
@@ -304,7 +304,7 @@ void                 write_legroute_plan_failures(const Legroute_plan_report&, c
 // the per-layer capacity.
 std::string          legroute_plan_json(const Legroute_plan_report&);
 
-// "The global router fails" (todo/livehd/3p-pnrflow.html B5, owner rules 2026-12-02), defined here and nowhere else:
+// "The global router fails" (owner rules 2026-12-02), defined here and nowhere else:
 // after the gate's bounded rounds, with no core growth left (growth_pending: the plan asked for a larger core it may
 // still get, so nothing has failed yet), the selected plan still has global-route overflow (tracks > 0), nets the
 // global route did not connect (search-limited or topology-disconnected), or a gcell over 100% of a REAL capacity
