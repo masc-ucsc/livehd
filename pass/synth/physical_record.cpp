@@ -615,7 +615,7 @@ std::optional<std::string> input_bit(const hhds::Pin_class& driver) {
     return of(gu::get_driver_of_sink_name(node, "a"), gu::const_of(lo).to_just_i64());
   }
   if (const auto io = node.get_subnode_io(); io && io->get_name().starts_with(kSplitter)) {
-    const auto bus = node.get_sink_pin(io->get_input_port_id("a"));
+    const auto bus = node.try_get_sink_pin(io->get_input_port_id("a"));
     if (bus.is_invalid() || bus.get_driver_pins().empty()) {
       return std::nullopt;
     }
@@ -648,7 +648,7 @@ std::vector<Physical_sample::Port> region_ports(hhds::Graph& body) {
     // The lanes of the Concat, most significant first: the value of lane k is on port 2 * k.
     std::vector<hhds::Pin_class> lanes;
     for (hhds::Port_id port = 0;; port += 2) {
-      const auto lane = driver.get_master_node().get_sink_pin(port);
+      const auto lane = driver.get_master_node().try_get_sink_pin(port);
       if (lane.is_invalid() || lane.get_driver_pins().empty()) {
         break;
       }
@@ -664,7 +664,7 @@ std::vector<Physical_sample::Port> region_ports(hhds::Graph& body) {
       continue;
     }
     for (const auto& decl : node.get_subnode_io()->get_input_pin_decls()) {
-      const auto sink = node.get_sink_pin(static_cast<hhds::Port_id>(decl.port_id));
+      const auto sink = node.try_get_sink_pin(static_cast<hhds::Port_id>(decl.port_id));
       if (sink.is_invalid() || sink.get_driver_pins().empty() || sink.get_driver_pins().front().is_const()) {
         continue;
       }
