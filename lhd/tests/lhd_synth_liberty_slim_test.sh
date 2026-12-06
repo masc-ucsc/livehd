@@ -35,6 +35,20 @@ text, arcs = re.subn(r'(\btiming\s*\(\s*\)\s*\{)', lambda m: m.group(1) + arc, t
 assert cells and arcs, (cells, arcs)
 open(sys.argv[2], "w").write(text)
 TWIN
+# An expression-valued NLDM twin exercises the small-file and streaming paths.
+python3 - "$LIB" "$W/expressions.lib" <<'EXPR'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text().replace("library(abc_arst_q) {", """library(abc_arst_q) {
+  factor = 4;
+  VDD = 0.07;
+  nom_voltage : 0.63 + VDD;
+  input_voltage(levels) { vil : 0.3 * VSS; vih : 0.7 * VDD; }
+""")
+text, count = re.subn(r"(\barea\s*:\s*)([\d.]+)", r"\g<1>(factor + 4) / 8 * \2", text)
+assert count and "VDD =" in text
+Path(sys.argv[2]).write_text(text)
+EXPR
 grep -q output_current_rise "$W/signoff.lib" || fail "the signoff twin has no CCS tables"
 echo 'create_clock -name clk -period 2 [get_ports clk]' > "$W/c.sdc"
 echo 'create_clock -name clk -period 3 [get_ports clk]' > "$W/c3.sdc"
@@ -50,6 +64,11 @@ run nldm "$LIB" "$W/c.sdc" 999999999
 run whole "$W/signoff.lib" "$W/c.sdc" 999999999
 run slim "$W/signoff.lib" "$W/c.sdc" 1
 run kept "$LIB" "$W/c.sdc" 1
+run expr_small "$W/expressions.lib" "$W/c.sdc" 999999999
+run expr_stream "$W/expressions.lib" "$W/c.sdc" 1
+for kind in expr_small expr_stream; do
+  grep -Fq 'nom_voltage : 0.7;' "$W/W_$kind"/liberty/*.slim.lib || fail "$kind lost the nominal voltage"
+done
 
 [ -z "$(ls "$W/W_whole/liberty" 2>/dev/null)" ] || fail "a library below the floor got a copy: $(ls "$W/W_whole/liberty")"
 copy=$(ls "$W"/W_slim/liberty/*.slim.lib 2>/dev/null) || fail "no slim copy under $W/W_slim/liberty"
@@ -67,7 +86,7 @@ grep -q "slim.lib" "$W/slim.json" || fail "the flow did not read the slim copy"
 python3 - "$W" <<'CHECK' || exit 1
 import json, os, sys
 w = sys.argv[1]
-runs = ("nldm", "whole", "slim", "kept")
+runs = ("nldm", "whole", "slim", "kept", "expr_small", "expr_stream")
 def qor(run):
     total = json.load(open(f"{w}/W_{run}/synth/qor.json"))["total"]
     return {k: total.get(k) for k in ("gates", "area", "module_gates", "module_area", "max_delay")}

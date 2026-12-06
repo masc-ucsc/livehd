@@ -189,21 +189,27 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
     }
     for (const auto& port : netlist.ports()) {
       if (!port.input && !constrained.contains(port.name)) {
-        constraints.outputs.push_back({port.name, constraints.clocks.front().name, 0.f, output_load_ff});
+        constraints.outputs.push_back({port.name, constraints.clocks.front().name, 0.f, port.internal ? 0.f : output_load_ff});
       }
     }
   }
   if (output_load_ff > 0) {
-    // An output the constraints give no load (or none at all) sees synth.io_load.
-    std::set<std::string> seen;
+    // An output the constraints give no load (or none at all) sees synth.io_load: a primary output of the top. An
+    // endpoint inside the design (a bit a native memory samples) is none, and drives nothing outside.
+    std::set<std::string> seen, internal;
+    for (const auto& port : netlist.ports()) {
+      if (port.internal) {
+        internal.insert(port.name);
+      }
+    }
     for (auto& out : constraints.outputs) {
       seen.insert(out.port);
-      if (out.load_ff == 0) {
+      if (out.load_ff == 0 && !internal.contains(out.port)) {
         out.load_ff = output_load_ff;
       }
     }
     for (const auto& port : netlist.ports()) {
-      if (!port.input && !seen.contains(port.name)) {
+      if (!port.input && !port.internal && !seen.contains(port.name)) {
         Output_delay load_only;
         load_only.port    = port.name;
         load_only.load_ff = output_load_ff;

@@ -127,7 +127,9 @@
 #include "pass/semdiff/semdiff.hpp"
 #include "pass/synth/sram_macro.hpp"
 #include "pass/timing/physical_rank.hpp"
+#include "pass/tmap/design_sizer.hpp"
 #include "physical_cache.hpp"
+#include "physical_record.hpp"
 #include "physical_salt.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -4590,6 +4592,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const std::string cone_provider
       = use_critical_targets && mapper_method == "pass.usyn" && tmap != usyn_sets.end() && tmap->second == "native" ? "native"
                                                                                                                     : "abc";
+  // The native mapper mapped the design: its covers are measured after placement, with or without the selector.
+  const bool native_tmap     = mapper_method == "pass.usyn" && tmap != usyn_sets.end() && tmap->second == "native";
   place_options.resynth_mffc = cone_provider == "native";
   if (run_resynth && !livehd::synth::has_cone_provider(cone_provider)) {
     throw Lhd_error{"unsupported", "cone resynthesis requires the " + cone_provider + " provider", ""};
@@ -5517,6 +5521,76 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       write_color_index(regions, root + "/color_index.json");
       res.outputs.push_back(root + "/color_index.json");
     }
+    // Whole-design sizing of the native mapper's cells (todo 2t-tmap step 6) on the cells the shared selector names
+    // (synth.timing.targets, todo 2t-timecrit): the mapped hierarchy timed as the synthesis report times it, with the
+    // constraints and the wire estimate, before it is saved or placed. Without the selector nothing is sized here.
+    if (cone_provider == "native" && run_sta && !domino) {
+      Phase_timer                         phase(res, "pass.tmap.size");
+      livehd::timing::fast::Report_inputs in;
+      in.critical_targets = target_policy;
+      for (const auto path :
+           absl::StrSplit(liberty + "," + resolve_macro_liberty(opts), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
+        auto text = livehd::liberty::read_liberty_file(std::string(path));
+        if (!text) {
+          throw Lhd_error{"io", "design sizing cannot read " + std::string(path), ""};
+        }
+        in.liberty_text += *text + "\n";
+      }
+      in.corner_name = liberty;
+      if (!sdc.empty()) {
+        auto text = livehd::file_utils::read_file(sdc);
+        if (!text) {
+          throw Lhd_error{"io", "design sizing cannot read " + sdc, ""};
+        }
+        in.sdc_text = std::move(*text);
+      }
+      in.io_load_ff      = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
+      in.time_unit_ps    = liberty_sdc_units(liberty).time_ps;
+      const auto wire    = synth_wire_estimate(opts, liberty);
+      in.wire_cap_ff_um  = wire.cap_ff_um;
+      in.wire_res_ohm_um = wire.res_ohm_um;
+      in.wire_slope_um   = wire.slope_um;
+      in.wire_length_um  = wire.length_um;
+      std::string why;
+      const auto  cells = livehd::tmap::shared_match_library(usyn_liberty, why);
+      if (!cells) {
+        throw Lhd_error{"internal", "design sizing cannot read the mapper's cells: " + why, usyn_liberty};
+      }
+      livehd::tmap::Design_size_stats sized;
+      try {
+        sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(net_dir), top, in, *cells);
+      } catch (const std::exception& error) {
+        throw Lhd_error{"unsupported", std::string("design sizing: ") + error.what(), ""};
+      }
+      res.recipe_steps.emplace_back(std::format("synth.tmap.size.up={}.down={}.swap={}{}",
+                                                sized.upsized,
+                                                sized.downsized,
+                                                sized.swapped,
+                                                sized.reverted ? ".reverted" : ""));
+      if (opts.stats) {
+        std::print(
+            "synth[stats]: design sizing: {} of {} timed cells in the window, {} selected ({} violating); {} sweep(s), "
+            "{} trial(s); {} cell(s) up, {} down ({} occurrence(s)), {} pin swap(s){}; wns {:.1f} -> {:.1f} ps, "
+            "tns {:.1f} -> {:.1f} ps, area {:.2f} -> {:.2f}\n",
+            sized.candidates,
+            sized.population,
+            sized.selected,
+            sized.violating,
+            sized.sweeps,
+            sized.trials,
+            sized.upsized,
+            sized.downsized,
+            sized.occurrences,
+            sized.swapped,
+            sized.reverted ? ", reverted" : "",
+            sized.wns_before_ps,
+            sized.wns_after_ps,
+            sized.tns_before_ps,
+            sized.tns_after_ps,
+            sized.area_before,
+            sized.area_after);
+      }
+    }
     if (user_workdir || lg_emit != nullptr) {
       Phase_timer phase(res, "lg.save");
       livehd::Hhds_graph_library::save(net_dir);
@@ -6031,6 +6105,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (found == net.graphs.end()) {
         throw Lhd_error{"internal", "mapped top missing before placement", ""};
       }
+      const std::shared_ptr<hhds::Graph> mapped_top = *found;  // net.graphs becomes the placed design below
       place_options.output_dir = root + "/place";
       if(place_options.fp_chunks){
         memory_profile_path = synth_set(opts, "place.chunk.profile", "");
@@ -8205,6 +8280,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                            ? opts.gui_repair_mode.contains("sizing") || opts.gui_repair_mode.contains("buffering")
                                            : run_resize;
       const bool terminal_resynth    = experimental_repair ? opts.gui_repair_mode.contains("resynthesis") : run_resynth;
+      // The cones planned on the incremental timer (todo 2t-tmap, step 7) are cut on the placement that is delivered.
+      // When a final solve follows, it moves every cell: cones judged before it are judged on wires the design will not
+      // have, and they only disturb that solve (picorv32, 5 seeds). They run before it when they cannot run after it.
+      const auto cones_after_final   = [&] {
+        return terminal_resynth && place_options.resynth_mffc && place_options.optimization_pending && !experimental_repair
+               && !physical_clock_ready && !place_options.route_handoff && !place_options.mutation_policy().no_resynthesis;
+      };
+      // The second candidate of a planned cone: the same cone mapped with area recovery.
+      const livehd::synth::Cone_provider cone_alternative
+          = place_options.resynth_mffc && livehd::synth::has_cone_provider(cone_provider + ".area")
+                ? livehd::synth::Cone_provider([&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
+                    return livehd::synth::map_cone(cone_provider + ".area", logic, boundary, library);
+                  })
+                : livehd::synth::Cone_provider{};
       const auto build_clock         = [&](bool final) {
         const std::string              stage = final ? "pass.pcrs.clock" : "pass.pcrs.clock.initial";
         Phase_timer                    phase(res, stage);
@@ -8490,21 +8579,34 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             note_wire("repair_electrical");
           }
           if (terminal_resynth && !place_options.mutation_policy().no_resynthesis) {
-            Phase_timer phase(res, "pass.place.resynth");
-            auto        prior = terminal_resize ? (place_options.resize_engine == "new" ? std::move(repaired.timing)
-                                                                                        : std::move(design_repaired.timing))
-                                                : std::move(timed_placement.timing);
-            resynthesized     = livehd::placement::resynthesize_cones(
-                std::move(placed),
-                place_options,
-                evaluate,
-                [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
-                  return livehd::synth::map_cone(cone_provider, logic, boundary, library);
-                },
-                std::move(prior),
-                admit_trial);
+            auto prior = terminal_resize ? (place_options.resize_engine == "new" ? std::move(repaired.timing)
+                                                                                 : std::move(design_repaired.timing))
+                                         : std::move(timed_placement.timing);
+            if (cones_after_final()) {  // nothing is cut here: the timing goes on to the final solve as it is
+              resynthesized.placed = std::move(placed);
+              resynthesized.timing = std::move(prior);
+            } else {
+              Phase_timer phase(res, "pass.place.resynth");
+              resynthesized = livehd::placement::resynthesize_cones(
+                  std::move(placed),
+                  place_options,
+                  evaluate,
+                  [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
+                    return livehd::synth::map_cone(cone_provider, logic, boundary, library);
+                  },
+                  std::move(prior),
+                  // Cones planned on the incremental timer (todo 2t-tmap, step 7) need one evaluation to bring the
+                  // timer to this placement and one per confirmation: they keep that much when the shared budget is
+                  // spent.
+                  place_options.resynth_mffc ? livehd::placement::Trial_admission([&, base = detailed_count()] {
+                    return admit_trial() || detailed_count() - base < 4;
+                  })
+                                             : admit_trial,
+                  "resynth",
+                  cone_alternative);
+              res.recipe_steps.emplace_back("pass.place.resynth");
+            }
             placed = std::move(resynthesized.placed);
-            res.recipe_steps.emplace_back("pass.place.resynth");
             note_wire("resynth");
           }
           if (place_options.satlegalize) {
@@ -8940,6 +9042,26 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           res.outputs.push_back(creq.output_def);
         }
         placed = std::move(finalized.placed);
+        // The cones of the shared targets once more, on the placement that is delivered (todo 2t-tmap, step 7): the
+        // final solve moved the cells, so what the cones were judged on before it is not what the design has now.
+        if (cones_after_final()) {
+          Phase_timer cone_phase(res, "pass.place.resynth.final");
+          auto        again = livehd::placement::resynthesize_cones(
+              std::move(placed),
+              place_options,
+              evaluate,
+              [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
+                return livehd::synth::map_cone(cone_provider, logic, boundary, library);
+              },
+              std::move(finalized.timing),
+              [&, base = detailed_count()] { return detailed_count() - base < 4; },
+              "resynth_final",
+              cone_alternative);
+          placed           = std::move(again.placed);
+          finalized.timing = std::move(again.timing);
+          repair_loop_keep.push_back(std::move(again));
+          res.recipe_steps.emplace_back("pass.place.resynth.final");
+        }
         {
           // Tie cells sit beside their one load. A tie left far away costs a long wire for a constant, and on
           // Sky130HD NVDLA partition_a 544 of them made routing take 3,000 s instead of 136 s. Count, report, warn.
@@ -10212,6 +10334,122 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         placed.qor = buffer.GetString();
       }
       place_qor = placed.qor;
+      // The workdir physical record (todo 2t-tmap, step 5): this placement measured at the roots of the native
+      // mapper's covers, kept for the next mapping of the same logic. It costs one evaluation of the placed design.
+      if (native_tmap && timing_engine == "fast" && user_workdir && opts.incremental && placed.parasitics && placed.graph) {
+        Phase_timer phase(res, "pass.tmap.record");
+        const auto  directory = (fs::path(opts.workdir) / mapper->cache_dir).string();
+        try {
+          auto record = livehd::synth::Physical_record::load(directory);
+          if (!record.regions.empty()) {
+            livehd::synth::Physical_sample sample;
+            size_t                         declared = 0;  // port bits the measured regions declare
+            for (const auto& graph : mapped_top->definitions().graphs()) {
+              const auto module = std::string(graph->get_name());
+              if (!graph->get_input_node().attr(livehd::attrs::synth_region).has() || !record.regions.contains(module)) {
+                continue;
+              }
+              sample.ports[module] = livehd::synth::region_ports(*graph);
+              for (const auto* decls : {&graph->get_io()->get_input_pin_decls(), &graph->get_io()->get_output_pin_decls()}) {
+                for (const auto& decl : *decls) {
+                  declared += std::max<size_t>(1, static_cast<size_t>(decl.bits));
+                }
+              }
+            }
+            // The placed cells that are cells of a mapped region body, by the hierarchy of the mapped design. A cell
+            // the placement added is not one, whatever its name: `__place_rebuffer_<instance>_<n>` ends like the
+            // cell it buffers.
+            absl::flat_hash_set<std::string_view> placed_names;
+            for (auto node : placed.graph->body().nodes()) {
+              if (node.get_subnode_io()) {
+                placed_names.insert(node.get_name());
+              }
+            }
+            auto leaf_cells = [&](const hhds::Instance_site& site) {
+              return timing_tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque
+                                                                                           : hhds::Instance_action::descend;
+            };
+            const auto  hierarchy = mapped_top->grouped_hierarchy(hhds::Hierarchy_policy{leaf_cells});
+            auto* const library   = mapped_top->get_io()->get_library();
+            struct Region_cell {
+              std::string_view module;
+              std::string      cell;
+              bool             state = false;  // not a gate of the mapper's library: a register of the body
+            };
+            absl::flat_hash_set<std::string_view> cover_gates;
+            {
+              std::string why;
+              if (const auto gates = livehd::tmap::shared_match_library(usyn_liberty, why)) {
+                for (uint32_t id = 0; id < gates->size(); ++id) {
+                  cover_gates.insert(gates->gate(id).name);
+                }
+              }
+            }
+            size_t state_cells = 0;  // registers in the bodies of the measured regions, per occurrence
+            absl::flat_hash_map<std::string, Region_cell> owner;
+            for (const auto& occurrence : hierarchy.nodes()) {
+              const auto node = occurrence.base_node();
+              if (!node.get_subnode_io() || node.get_name().empty()) {
+                continue;
+              }
+              const auto module = sample.ports.find(node.get_graph()->get_name());
+              if (module == sample.ports.end()) {
+                continue;
+              }
+              auto steps = occurrence.path().steps();
+              if (!steps.empty() && steps.back().subnode == node.get_definition_index()) {
+                steps = steps.first(steps.size() - 1);  // the leaf instance's name is appended below
+              }
+              std::string name;
+              for (const auto& step : steps) {
+                name += livehd::graph_util::physical_instance_prefix(library->get_node(step.subnode));
+              }
+              name += node.get_name();
+              if (!placed_names.contains(name)) {
+                name = livehd::graph_util::logical_hier_name(name, true);
+              }
+              const bool state  = !cover_gates.empty() && !cover_gates.contains(node.get_subnode_io()->get_name());
+              state_cells      += state ? 1 : 0;
+              if (placed_names.contains(name)) {
+                owner.emplace(std::move(name), Region_cell{module->first, std::string(node.get_name()), state});
+              }
+            }
+            const auto timed   = evaluate(placed);
+            sample.stage       = "final";
+            sample.timing      = "fast";
+            sample.dbu_per_um  = static_cast<double>(placed.floorplan.dbu);
+            sample.parasitics  = placed.parasitics.get();
+            sample.timing_pins = &timed;
+            sample.region_of   = [&](std::string_view instance) -> livehd::synth::Physical_sample::Owner {
+              const auto at = owner.find(instance);
+              if (at == owner.end()) {
+                return {};
+              }
+              return {at->second.module, at->second.cell, at->second.state};
+            };
+            const auto measured = record.measure(sample);
+            record.save(directory);
+            res.recipe_steps.emplace_back(
+                std::format("pass.tmap.record.regions={}.roots={}.ports={}", measured.regions, measured.roots, measured.ports));
+            if (opts.stats) {
+              std::print(
+                  "pass.tmap.record: {} region(s) of {} instance(s), {} root(s), {} register(s) ({} in the bodies, {} "
+                  "placed under their name), {} of {} port bit(s), {} timing relation(s)\n",
+                  measured.regions,
+                  measured.occurrences,
+                  measured.roots,
+                  measured.state,
+                  state_cells,
+                  std::ranges::count_if(owner, [](const auto& cell) { return cell.second.state; }),
+                  measured.ports,
+                  declared,
+                  record.relations.size());
+            }
+          }
+        } catch (const std::runtime_error& error) {  // the record is advice: a failure to keep it never fails the run
+          livehd::diag::warn("synth", "physical-record", "io").msg("{}", error.what()).emit();
+        }
+      }
       placed.graph->get_io()->get_library()->save(net_dir);
       if (gui_session && !opts.workdir.empty() && opts.gui_worker_tier.empty() && placed.cells_legal && fast_ranker
           && !place_options.mutation_policy().no_resynthesis && livehd::synth::has_cone_provider("abc.color")) {

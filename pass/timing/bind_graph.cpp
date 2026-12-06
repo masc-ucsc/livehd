@@ -190,11 +190,14 @@ public:
             continue;
           }
           const auto name = std::format("{}:in_{}[{}]", name_of(ctx, node), sink.get_port_id(), b);
-          const auto cell = netlist.add_output_port(name);
+          const auto cell = netlist.add_output_port(name, true);
           add_port_row(name);
           netlist.connect(terminal.pin, netlist.pin(cell, 0u));
         }
       }
+    }
+    if (hier_) {
+      keep_shared_names_apart();
     }
     netlist.finalize();
     if (out_.constant_sinks != 0) {
@@ -216,6 +219,7 @@ private:
     uint32_t                                     parent = no_index;
     hhds::Node_class                             inst;      // the Sub in the parent's graph (invalid at the top)
     uint32_t                                     prefix = 0;  // out_.prefixes
+    std::string                                  physical;    // the same path with the scope of every unnamed wrapper
     std::vector<hhds::Hier_attr_step>            steps;     // the instance path, as hierarchical attributes key it
     absl::flat_hash_map<hhds::Nid, uint32_t>     children;  // Sub (nid) in this graph -> its context
   };
@@ -266,6 +270,7 @@ private:
           const auto site = node.get_definition_index();
           c.steps.push_back({site.gid, site.value, std::nullopt});
           c.prefix = intern_prefix(out_.prefixes[contexts_[ctx].prefix] + gu::logical_instance_prefix(node));
+          c.physical = contexts_[ctx].physical + gu::physical_instance_prefix(node);
           contexts_.push_back(std::move(c));
           contexts_[ctx].children.emplace(node.get_debug_nid(), child);
           walk(child);
@@ -309,7 +314,34 @@ private:
     if (!hier_) {
       return std::string(node.get_name());
     }
-    return out_.prefixes[contexts_[ctx].prefix] + std::string(gu::has_name(node) ? gu::node_name_of(node) : node.get_name());
+    return out_.prefixes[contexts_[ctx].prefix] + leaf_name(node);
+  }
+  [[nodiscard]] static std::string leaf_name(const hhds::Node_class& node) {
+    return std::string(gu::has_name(node) ? gu::node_name_of(node) : node.get_name());
+  }
+
+  // An unnamed wrapper (a mapped region) adds nothing to the logical path, so the gates of two regions can share a
+  // name (`g238_NAND2x1`). A flattened copy keeps the wrapper's physical scope (`__flat___<site>.`) on exactly the
+  // cells whose logical name is taken more than once (Flattener::drop_unneeded_transparent_scopes); so does this
+  // binding, and a name is one cell: in a report, in Bound_names and in Critical_targets::find(name). A name nothing
+  // else has stays the logical one a constraint file writes.
+  void keep_shared_names_apart() {
+    absl::flat_hash_map<std::string_view, uint32_t> uses;
+    for (const auto& name : out_.cell_name) {
+      ++uses[name];
+    }
+    std::vector<uint32_t> shared;
+    for (uint32_t c = 0; c < out_.cell_name.size(); ++c) {
+      if (out_.cell_node[c].is_valid() && uses.find(out_.cell_name[c])->second != 1) {
+        shared.push_back(c);
+      }
+    }
+    for (const auto c : shared) {
+      const auto& context = contexts_[out_.cell_context[c]];
+      if (context.physical != out_.prefixes[context.prefix]) {
+        out_.cell_name[c] = context.physical + leaf_name(out_.cell_node[c]);
+      }
+    }
   }
 
   void add_port_row(const std::string& name) {

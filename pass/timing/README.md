@@ -114,7 +114,11 @@ longest endpoints are all behind them. Without the cut those pins were untimed a
 behind the placement ranking callback, selectable with `--set synth.timing.engine=opentimer|fast|compare` (compare runs
 both and logs the agreement per call in the placement's `pass.opentimer.incremental` log). `--set synth.timing.engine=fast`
 also runs the detailed evaluations and the what-if edits of repair on the engine (`Physical_ranker::whatif()`: resize,
-add_cell, set_net with rollback, settled incrementally; OpenTimer stays for the final report).
+add_cell, set_net with rollback, settled incrementally; OpenTimer stays for the final report). A new cell takes its
+place in the evaluation order when its first input is connected; while it drives nothing it moves behind a later
+driver, so its inputs connect in any order and its output last (the cone restructuring of
+`pass/place/resynthesize.cpp` adds multi-input cells this way). When the room between a driver and its nearest reader
+is used up, the new cell takes the next room among the later readers of that driver.
 
 ## The constraint reader (SDC)
 

@@ -53,6 +53,9 @@ private:
 // outputs then its latch inputs as outputs. A LUT of one or two inputs becomes the gate it is; a wider one is
 // expanded on its inputs, top down.
 Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes);
+// A digest of the structure of a subject graph: its nodes in order, its boundary and its outputs. The same logic
+// translated the same way has the same digest, and then the same literals.
+[[nodiscard]] uint64_t digest(const Subject& subject);
 
 struct Map_options {
   uint32_t              cut_limit   = 12;  // priority cuts kept per node, besides the node's fanin cut
@@ -66,6 +69,13 @@ struct Map_options {
   // Past this many cell readers a net is driven through a balanced tree of the library buffer. 0: no tree.
   uint32_t              max_fanout = 0;
   std::vector<double>   output_load_ff;  // per output, for the final timing; empty: the library reference load
+  // Per subject literal: the capacitance of the wire a cell that realizes the literal drives, as a placement of the
+  // same logic measured it (todo 2t-tmap, step 5). It loads that cell in the sizing and in the final timing. Empty,
+  // or 0 for a literal: no wire, the cell drives the pins it feeds alone.
+  std::vector<float>    wire_ff;
+  // The wire of a cell with no measured literal (a tree buffer, or logic the placement saw in another structure):
+  // the mean wire of the region. 0: none.
+  float                 wire_default_ff = 0;
   // Size the gates of the cover against the same target, arrivals and loads (sizer.hpp). Timed libraries only.
   bool                  size = false;
   std::function<bool()> admit;  // polled between nodes; false abandons the mapping
@@ -75,6 +85,7 @@ struct Map_stats {
   uint64_t cuts  = 0;
   uint32_t gates = 0, inverters = 0, buffers = 0, depth = 0;
   uint32_t upsized = 0, downsized = 0, swapped = 0;  // sizing moves
+  uint32_t wired        = 0;                         // cells loaded with a recorded wire (Map_options::wire_ff, wire_default_ff)
   double   area         = 0;
   // Worst arrival of the mapped netlist under its own loads (ps), or its cell depth for an untimed library.
   double   delay        = 0;
@@ -82,10 +93,15 @@ struct Map_stats {
 };
 
 struct Map_result {
-  bool                ok = false, refused = false;  // refused: `admit` said no
-  std::string         reason;
-  synth::Cell_netlist netlist;  // sources: the inputs then the latch outputs, as Kind::source and Kind::latch
-  Map_stats           stats;
+  static constexpr uint32_t kNoRoot = std::numeric_limits<uint32_t>::max();
+  bool                      ok = false, refused = false;  // refused: `admit` said no
+  std::string               reason;
+  synth::Cell_netlist       netlist;  // sources: the inputs then the latch outputs, as Kind::source and Kind::latch
+  // The cover, in cell order: the subject literal (2 * node + complement) each cell of `netlist` realizes; kNoRoot
+  // for a constant and for a buffer of a fanout tree. With the digest of the subject graph it names a mapped root
+  // from one run to the next (todo 2t-tmap, step 5).
+  std::vector<uint32_t>     roots;
+  Map_stats                 stats;
 };
 
 Map_result map(const Subject& subject, const Match_library& library, const Map_options& options);
@@ -97,8 +113,10 @@ struct Netlist_timing {
   std::vector<double> arrival;  // per output, then per latch input
 };
 // Arrival times of a mapped netlist with every cell's load taken from the pins it drives. `arrival` is per source
-// then per latch output (empty: 0), `output_load_ff` per output then per latch input (empty: the reference load).
+// then per latch output (empty: 0), `output_load_ff` per output then per latch input (empty: the reference load),
+// `wire_ff` per cell the wire its output drives besides (empty: none).
 Netlist_timing time_netlist(const synth::Cell_netlist& netlist, const Match_library& library, std::span<const double> arrival,
-                            std::span<const double> output_load_ff, std::span<const double> input_slew_ps = {});
+                            std::span<const double> output_load_ff, std::span<const double> input_slew_ps = {},
+                            std::span<const double> wire_ff = {});
 
 }  // namespace livehd::tmap

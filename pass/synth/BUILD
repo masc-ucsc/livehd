@@ -128,6 +128,7 @@ cc_library(
         ":lnet",
         "//core",
         "//graph",
+        "//pass/timing:window",  # the 2t-timecrit window rule, for the scores of the physical record
         "//pass/aegraph:fold_engine",
         "//pass/aegraph:pass_aegraph",  # livehd::fold_body (loop cleanup, memory modules)
         "//pass/bitwidth:pass_bitwidth",
@@ -160,6 +161,20 @@ cc_library(
 )
 
 exports_files(["arith.hpp"])
+
+cc_test(
+    name = "physical_record_test",
+    size = "small",
+    srcs = ["physical_record_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//core",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
 
 cc_test(
     name = "io_resynth_test",

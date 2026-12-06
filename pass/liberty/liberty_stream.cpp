@@ -8,6 +8,7 @@
 #include <cctype>
 
 #include "bench.hpp"
+#include "liberty_expression.hpp"
 #include "text_scan.hpp"
 
 namespace livehd::liberty {
@@ -102,7 +103,8 @@ namespace {
 // takes the rest of the input.
 class Comment_filter {
   enum class State { code, slash, quote, quote_escape, block, block_star, line };
-  State state_ = State::code;
+  State state_    = State::code;
+  bool  separate_ = false, previous_word_ = false;
 
 public:
   template <class Out>
@@ -114,14 +116,18 @@ public:
           const auto j = find_any<'"', '/'>(text, i);
           if (j == npos) {
             out(text.substr(i));
+            previous_word_ = ident_char(text.back()) || text.back() == '.';
             return;
           }
           if (text[j] == '"') {
             out(text.substr(i, j + 1 - i));
-            state_ = State::quote;
+            previous_word_ = false;
+            state_         = State::quote;
           } else {
             out(text.substr(i, j - i));
-            state_ = State::slash;
+            separate_      = j == 0 ? previous_word_ : ident_char(text[j - 1]) || text[j - 1] == '.';
+            previous_word_ = false;
+            state_         = State::slash;
           }
           i = j + 1;
           break;
@@ -164,6 +170,10 @@ public:
           break;
         }
         case State::block_star:
+          // A removed comment cannot join two number/identifier tokens.
+          if (text[i] == '/' && separate_) {
+            out(std::string_view{" "});
+          }
           state_ = text[i] == '/' ? State::code : text[i] == '*' ? State::block_star : State::block;
           ++i;
           break;
@@ -271,6 +281,9 @@ public:
   stream_detail::Outcome finish() {
     const bool unclosed = in_library_;
     in_cell_            = false;
+    if (unclosed) {
+      resolve_header();
+    }
     visitor_.input_end(cursor(), unclosed);
     if (in_library_) {
       outcome_.library_texts.push_back(std::move(library_));
@@ -305,10 +318,20 @@ private:
     return at;
   }
 
+  void resolve_header() {
+    if (auto resolved = expressions_.rewrite(std::string_view{library_}.substr(header_seen_))) {
+      library_.replace(header_seen_, library_.size() - header_seen_, *resolved);
+    }
+    header_seen_ = library_.size();
+  }
+
   void scope_brace(char c) {
     auto& text = in_library_ ? library_ : file_;
     if (c == '{') {
       if (nest_ == 0 && take_head(text, "cell", args_)) {
+        if (in_library_) {
+          resolve_header();
+        }
         in_cell_    = true;
         cell_depth_ = 0;
         body_.clear();
@@ -323,6 +346,8 @@ private:
         in_library_ = true;
         visited_    = false;
         library_.clear();
+        expressions_.enter("library");
+        header_seen_ = 0;
         ++opened_;
         outcome_.libraries = opened_;
         visitor_.library_open(cursor(), args_);
@@ -337,6 +362,8 @@ private:
     } else if (in_library_) {
       // What the library states after a cell that was already visited was not known to that visit.
       outcome_.late |= known_ == nullptr && visited_ && !blank(std::string_view{library_}.substr(mark_));
+      resolve_header();
+      expressions_.leave();
       visitor_.library_close(cursor());
       outcome_.library_texts.push_back(std::move(library_));
       library_.clear();
@@ -353,6 +380,11 @@ private:
     } else if (cell_depth_ == 0) {
       in_cell_ = false;
       if (store_) {
+        expressions_.enter("cell");
+        if (auto resolved = expressions_.rewrite(body_)) {
+          body_ = std::move(*resolved);
+        }
+        expressions_.leave();
         visitor_.cell(cursor(), args_, body_);
         stop_ = visitor_.done();
       }
@@ -365,6 +397,8 @@ private:
     }
   }
 
+  Liberty_expressions             expressions_;
+  size_t                          header_seen_ = 0;
   Liberty_visitor&                visitor_;
   size_t                          before_;
   const std::vector<std::string>* known_;

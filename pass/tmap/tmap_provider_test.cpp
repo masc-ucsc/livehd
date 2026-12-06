@@ -94,6 +94,13 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
     gates += row.gates;
   }
   EXPECT_EQ(gates, 1);  // a ^ b is one XOR2x1
+  // The cover: the one cell realizes a literal of the logic that was mapped.
+  size_t covered = 0;
+  for (const auto& row : mapped.design->regions) {
+    EXPECT_EQ(row.structure.size(), row.cover.empty() ? 0U : 16U);
+    covered += static_cast<size_t>(std::count_if(row.cover.begin(), row.cover.end(), [](uint32_t l) { return l != UINT32_MAX; }));
+  }
+  EXPECT_EQ(covered, 1U);
   EXPECT_TRUE(mapped.design->cache_enabled);
   EXPECT_EQ(mapped.design->cache_store_failed, 0U);
   EXPECT_TRUE(std::filesystem::is_directory(directory + "/mapping/native"));  // beside the ABC provider's regions
@@ -108,6 +115,57 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
     EXPECT_STREQ(row.cache, "hit");
     EXPECT_EQ(row.gates, mapped.design->regions[i].gates);
     EXPECT_EQ(row.area, mapped.design->regions[i].area);
+    EXPECT_EQ(row.structure, mapped.design->regions[i].structure);  // a hit reports the cover of the body it reuses
+    EXPECT_EQ(row.cover, mapped.design->regions[i].cover);
+  }
+  // The same logic mapped again, cold, beside what a placement measured at its roots: the cell drives that wire.
+  {
+    auto record = std::make_shared<synth::Physical_record>();
+    for (const auto& row : mapped.design->regions) {
+      if (row.cover.empty()) {
+        continue;
+      }
+      record->mapped(row.module, row.structure, row.cover);
+      for (const auto literal : row.cover) {
+        if (literal != UINT32_MAX) {
+          synth::Physical_record::Root root;
+          root.literal = literal;
+          root.wire_ff = 5;
+          record->regions[row.module].roots.push_back(root);
+        }
+      }
+    }
+    std::string why;
+    const auto  cells = shared_match_library(options.library, why);
+    ASSERT_TRUE(cells) << why;
+    auto measured            = options;
+    measured.cache_directory = directory + "/measured";
+    measured.physical        = record;
+    auto again               = synth::technology_map("native", logical.design->top, measured);
+    ASSERT_TRUE(again.design) << again.reason;
+    int wired = 0;
+    for (const auto& row : again.design->regions) {
+      wired += row.wired;
+    }
+    EXPECT_EQ(wired, cells->timed() ? 1 : 0);  // an untimed library has no loads to add a wire to
+    // Another structure of the region has no root in common with the record: nothing is read ...
+    record->regions.begin()->second.structure = "0000000000000000";
+    measured.cache_directory                  = directory + "/other";
+    again                                     = synth::technology_map("native", logical.design->top, measured);
+    ASSERT_TRUE(again.design) << again.reason;
+    for (const auto& row : again.design->regions) {
+      EXPECT_EQ(row.wired, 0);
+    }
+    // ... but the mean wire of the region, which then loads every cell.
+    record->regions.begin()->second.wire_ff = 5;
+    measured.cache_directory                = directory + "/mean";
+    again                                   = synth::technology_map("native", logical.design->top, measured);
+    ASSERT_TRUE(again.design) << again.reason;
+    wired = 0;
+    for (const auto& row : again.design->regions) {
+      wired += row.wired;
+    }
+    EXPECT_EQ(wired, cells->timed() ? 1 : 0);
   }
   mapped = std::move(warm);  // independently evaluate the restored netlist below
   hhds::GraphLibrary flat_library;

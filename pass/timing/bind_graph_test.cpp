@@ -1,8 +1,10 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "bind_graph.hpp"
 
+#include <algorithm>
 #include <format>
 #include <string>
+#include <vector>
 
 #include "cell.hpp"
 #include "engine.hpp"
@@ -258,6 +260,77 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
     ASSERT_NE(c, fast::no_index) << name;
     EXPECT_EQ(driver_name(flat_bound, c, "A"), driver_name(hier, cell_named(hier, name), "A")) << name;
   }
+}
+
+// A mapped region is an unnamed wrapper: it adds nothing to the names under it, and the gates of two regions are
+// numbered alike. Each then keeps the scope of its wrapper, as in a flattened copy with physical names, and a name
+// nothing else has stays as written.
+TEST(BindGraph, CellsOfUnnamedWrappersThatShareANameKeepTheirScope) {
+  Library_fixture    cells;
+  hhds::GraphLibrary library;
+  auto               inv = library.create_io("INV");
+  inv->add_input("A", 1);
+  inv->add_output("Y", 2);
+  const auto region = [&](const char* module, std::initializer_list<const char*> gates) {
+    auto io = library.create_io(module);
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    auto g      = io->create_graph();
+    auto driver = g->get_input_pin("a");
+    for (const char* name : gates) {
+      auto node = gu::create_typed_node(*g, Ntype_op::Sub);
+      node.set_subnode(inv);
+      node.attr(hhds::attrs::name).set(name);
+      driver.connect_sink(node.create_sink_pin("A"));
+      driver = node.create_driver_pin("Y");
+    }
+    driver.connect_sink(g->get_output_pin("y"));
+    return io;
+  };
+  auto top = library.create_io("top");
+  top->add_input("d", 1);
+  top->add_output("o", 2);
+  auto tg     = top->create_graph();
+  auto driver = tg->get_input_pin("d");
+  for (const auto& io : {region("r0", {"g0_INV", "only"}), region("r1", {"g0_INV"})}) {
+    auto wrapper = gu::create_typed_node(*tg, Ntype_op::Sub);  // no name
+    wrapper.set_subnode(io);
+    driver.connect_sink(wrapper.create_sink_pin(1));
+    driver = wrapper.create_driver_pin(2);
+  }
+  driver.connect_sink(tg->get_output_pin("o"));
+
+  const auto names_of = [](const fast::Bound_graph& b) {
+    std::vector<std::string> names;
+    for (uint32_t c = 0; c < b.netlist->cells(); ++c) {
+      if (b.cell_node[c].is_valid()) {
+        names.emplace_back(b.name(c));
+      }
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+  };
+  const auto hier  = fast::bind_hier(*tg, cells.types);
+  const auto names = names_of(hier);
+  ASSERT_EQ(names.size(), 3u);
+  EXPECT_EQ(std::count(names.begin(), names.end(), "only"), 1);
+  EXPECT_EQ(std::count(names.begin(), names.end(), "g0_INV"), 0);
+  EXPECT_EQ(std::adjacent_find(names.begin(), names.end()), names.end());  // a name is one cell
+  for (const auto& name : names) {
+    if (name != "only") {
+      EXPECT_EQ(gu::logical_hier_name(name), "g0_INV") << name;
+    }
+  }
+  fast::Bound_names lookup(hier);
+  for (const auto& name : names) {
+    const auto c = lookup.cell(name);
+    ASSERT_NE(c, fast::no_index) << name;
+    EXPECT_EQ(hier.name(c), name);
+  }
+
+  auto flat = livehd::partition::flatten_hierarchy(tg.get(), &library, "top__flat", nullptr, false, {}, {}, true);
+  ASSERT_NE(flat, nullptr);
+  EXPECT_EQ(names_of(fast::bind_graph(*flat, cells.types)), names);
 }
 
 // A macro's bus pins (pass/liberty expands a Liberty bus into one pin per bit, `D[0]`, `D[1]`) bind bit by bit: an

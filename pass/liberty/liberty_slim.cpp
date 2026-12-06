@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 
+#include "liberty_expression.hpp"
 #include "liberty_stream.hpp"
 #include "text_scan.hpp"
 
@@ -83,7 +84,7 @@ public:
 
   void feed(std::string_view text) {
     stats_.bytes_in += text.size();
-    size_t i = 0;
+    size_t i         = 0;
     while (i < text.size()) {
       switch (lex_) {
         case Lex::code: {
@@ -296,24 +297,31 @@ private:
     if (statement_ == 0 || statement_ < least) {
       return;
     }
-    stats_.bytes_out += statement_;
+    std::string_view chunk(out_.data(), statement_);
+    const auto       resolved = expressions_.rewrite(chunk);
+    if (resolved) {
+      chunk                       = *resolved;
+      stats_.expressions_resolved = true;
+    }
+    stats_.bytes_out += chunk.size();
     if (file_ != nullptr) {
-      failed_ |= std::fwrite(out_.data(), 1, statement_, file_) != statement_;
-    } else {
-      text_->append(out_, 0, statement_);
+      failed_ |= std::fwrite(chunk.data(), 1, chunk.size(), file_) != chunk.size();
+    } else if (text_ != nullptr) {
+      text_->append(chunk);
     }
     out_.erase(0, statement_);
     statement_ = 0;
   }
 
-  std::FILE*   file_;
-  std::string* text_;
-  std::string  out_;            // kept text not written yet
-  size_t       statement_ = 0;  // in out_: just after the last ';', '{' or '}' kept
-  size_t       depth_     = 0;  // open braces of the group being dropped, 0 while keeping
-  Lex          lex_       = Lex::code;
-  bool         failed_    = false;
-  Slim_stats   stats_;
+  std::FILE*          file_;
+  std::string*        text_;
+  std::string         out_;            // kept text not written yet
+  size_t              statement_ = 0;  // in out_: just after the last ';', '{' or '}' kept
+  size_t              depth_     = 0;  // open braces of the group being dropped, 0 while keeping
+  Lex                 lex_       = Lex::code;
+  bool                failed_    = false;
+  Slim_stats          stats_;
+  Liberty_expressions expressions_;
 };
 
 bool run(Liberty_input& input, Slimmer& slimmer, Slim_stats* stats, std::string* why) {

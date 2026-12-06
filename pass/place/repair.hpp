@@ -102,6 +102,9 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
 // Design-wide sizing/forest sweeps with transactional bisection and a bounded
 // fallback search. Every accepted batch has fresh legal placement, RC and STA.
 bool             timing_improves(const Timing_feedback& before, const Timing_feedback& after);
+// Why timing_improves says no (max_delay, setup_wns, setup_tns, hold_wns, electrical_violations, electrical_excess,
+// no_improvement); empty when it says yes.
+std::vector<std::string_view> timing_refusals(const Timing_feedback& before, const Timing_feedback& after);
 // prior must describe exactly initial under the same constraints/model.
 Repair_result    timing_place(Result initial, const Options& options, const Evaluate& evaluate, unsigned rounds,
                               std::optional<Timing_feedback> prior = std::nullopt, const Trial_admission& admit_trial = {});
@@ -144,9 +147,14 @@ Repair_result repair_buffers(Result initial, const Options& options, const Evalu
                              const Trial_admission& admit_trial = {});
 // Up to four 32-cell/12-input combinational cuts. Exact exhaustive equivalence
 // precedes splicing, and each proved candidate gets local placement + fresh STA.
+// With Options::resynth_mffc and Options::whatif the fanout-free cones of the shared targets are planned on the
+// incremental timer instead, and the kept ones are confirmed together by one placement and evaluation (todo 2t-tmap,
+// step 7). `stage` names the report (the qor key and <output_dir>/<stage>.json) and the trial directory. A planned
+// cone whose mapping by `provider` is not kept is mapped by `alternative` and tried once more.
 Repair_result resynthesize_cones(Result initial, const Options& options, const Evaluate& evaluate,
                                  const synth::Cone_provider& provider, std::optional<Timing_feedback> prior = std::nullopt,
-                                 const Trial_admission& admit_trial = {});
+                                 const Trial_admission& admit_trial = {}, const std::string& stage = "resynth",
+                                 const synth::Cone_provider& alternative = {});
 // Whole-color resynthesis inside the final phase. One call tries up to `max_colors` color occurrences (placement
 // blocks). A timing call takes the failing ones, worst slack first; an area call takes the ones with the most cone
 // area first and keeps a smaller body only without timing loss (area_any: whatever the timing).

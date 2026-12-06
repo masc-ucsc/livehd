@@ -215,6 +215,72 @@ std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
   return buffer.GetString();
 }
 
+struct Synth_timing::State {
+  explicit State(Cell_types cell_types) : types(std::move(cell_types)) {}
+  Cell_types               types;  // the netlist points at it
+  Bound_graph              bound;
+  Constraints              constraints;
+  Options                  options;
+  Report_inputs            wire;  // the wire estimate of the inputs (no text)
+  std::vector<std::string> unsupported;
+  std::unique_ptr<Engine>  engine;
+};
+
+Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs) {
+  const auto                              liberty = liberty::timing::parse(inputs.liberty_text);
+  std::optional<liberty::timing::Library> hold;
+  if (!inputs.hold_liberty_text.empty()) {
+    hold.emplace(liberty::timing::parse(inputs.hold_liberty_text));
+  }
+  const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
+  const std::array<std::string, 2>                     corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name,
+                                                                    inputs.hold_corner_name};
+  const size_t                                         corners = hold ? 2 : 1;
+  state_ = std::make_unique<State>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners)));
+  auto&           s = *state_;
+  const Sdc_units units{liberty.time_unit_ps, liberty.capacitance_unit_ff};
+  s.bound = bind_hier(top, s.types);
+  const Bound_names names(s.bound);
+  s.constraints = read_constraints(inputs.sdc_text, units, *s.bound.netlist, &names);
+  complete_constraints(s.constraints,
+                       *s.bound.netlist,
+                       inputs.sdc_text.empty(),
+                       true,
+                       Physical_ranker::Options{}.default_period_ps,
+                       inputs.io_load_ff);
+  if (inputs.physical_clock_tree) {
+    for (auto& clock : s.constraints.clocks) {
+      clock.propagated = true;
+    }
+  }
+  s.unsupported = s.constraints.unsupported;
+  s.unsupported.insert(s.unsupported.end(), s.bound.unsupported.begin(), s.bound.unsupported.end());
+  s.options.setup_corners    = 1;
+  s.options.critical_targets = inputs.critical_targets;
+  s.wire.wire_cap_ff_um      = inputs.wire_cap_ff_um;
+  s.wire.wire_res_ohm_um     = inputs.wire_res_ohm_um;
+  s.wire.wire_slope_um       = inputs.wire_slope_um;
+  s.wire.wire_length_um      = inputs.wire_length_um;
+  evaluate();
+}
+
+Synth_timing::~Synth_timing() = default;
+
+void Synth_timing::evaluate() {
+  auto& s = *state_;
+  s.engine.reset();  // the engine of the netlist before the edits
+  s.bound.netlist->commit_edits();
+  s.engine = std::make_unique<Engine>(*s.bound.netlist, s.constraints, s.options);
+  if (!s.wire.wire_length_um.empty() && (s.wire.wire_cap_ff_um > 0 || s.wire.wire_res_ohm_um > 0)) {
+    s.engine->set_wire(star_wire(*s.bound.netlist, s.wire));
+  }
+  s.engine->evaluate();
+}
+
+Engine&                         Synth_timing::engine() { return *state_->engine; }
+const Bound_graph&              Synth_timing::bound() const { return state_->bound; }
+const std::vector<std::string>& Synth_timing::unsupported() const { return state_->unsupported; }
+
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                         const std::shared_ptr<const physical::Parasitics>& placed) {
   const auto io = library.find_io(top);
@@ -227,39 +293,11 @@ std::string report_json(hhds::GraphLibrary& library, std::string_view top, const
   // Synthesis: the mapped hierarchy is timed in place. The hierarchical traversal binds every cell occurrence to the
   // numeric netlist (no flattened copy), the wire estimate goes straight into the engine's per-net arrays, and the
   // design is evaluated once.
-  const auto                              graph   = io->get_graph();
-  const auto                              liberty = liberty::timing::parse(inputs.liberty_text);
-  std::optional<liberty::timing::Library> hold;
-  if (!inputs.hold_liberty_text.empty()) {
-    hold.emplace(liberty::timing::parse(inputs.hold_liberty_text));
-  }
-  const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
-  const std::array<std::string, 2>                     corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name,
-                                                                    inputs.hold_corner_name};
-  const size_t                                         corners = hold ? 2 : 1;
-  const auto        types = Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners));
-  const Sdc_units   units{liberty.time_unit_ps, liberty.capacitance_unit_ff};
-  const auto        bound = bind_hier(*graph, types);
-  const Bound_names names(bound);
-  auto              constraints = read_constraints(inputs.sdc_text, units, *bound.netlist, &names);
-  complete_constraints(constraints, *bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps,
-                       inputs.io_load_ff);
-  if (inputs.physical_clock_tree) {
-    for (auto& clock : constraints.clocks) {
-      clock.propagated = true;
-    }
-  }
-  Timed timed;
-  timed.unsupported = constraints.unsupported;
-  timed.unsupported.insert(timed.unsupported.end(), bound.unsupported.begin(), bound.unsupported.end());
-  Options engine_options;
-  engine_options.setup_corners = 1;
-  engine_options.critical_targets = inputs.critical_targets;
-  Engine engine(*bound.netlist, std::move(constraints), std::move(engine_options));
-  if (!inputs.wire_length_um.empty() && (inputs.wire_cap_ff_um > 0 || inputs.wire_res_ohm_um > 0)) {
-    engine.set_wire(star_wire(*bound.netlist, inputs));
-  }
-  engine.evaluate();
+  Synth_timing session(*io->get_graph(), inputs);
+  const auto&  engine = session.engine();
+  const auto&  bound  = session.bound();
+  Timed        timed;
+  timed.unsupported  = session.unsupported();
   const auto& report = engine.report();
   if (report.endpoints != 0 && std::isfinite(report.wns_ps)) {
     timed.wns = report.wns_ps;

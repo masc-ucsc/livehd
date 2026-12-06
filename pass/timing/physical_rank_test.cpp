@@ -359,6 +359,42 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
   EXPECT_THROW(w.resize("nothing", "INV2"), std::invalid_argument);
 }
 
+// synth.io_load is the load of a primary output of the top. A bit a native memory samples is an endpoint inside the
+// design (the binder's internal port): it is checked like an output and sees no external load.
+TEST(PhysicalRank, AnEndpointInsideTheDesignSeesNoIoLoad) {
+  const auto         library    = lt::parse(fast::test::library_text(1.0));
+  const lt::Library* pointers[] = {&library};
+  const std::string  names[]    = {"typ"};
+  const auto         types      = fast::Cell_types::build(pointers, names);
+  fast::Netlist      netlist(types);
+  const auto         in = netlist.add_input_port("in"), out = netlist.add_output_port("out"),
+                     bit = netlist.add_output_port("mem:in_3[0]", true);
+  netlist.connect(netlist.pin(in, 0u), netlist.pin(out, 0u));
+  netlist.connect(netlist.pin(in, 0u), netlist.pin(bit, 0u));
+  netlist.finalize();
+  ASSERT_EQ(netlist.ports().size(), 3u);
+  EXPECT_FALSE(netlist.ports()[1].internal);
+  EXPECT_TRUE(netlist.ports()[2].internal);
+
+  for (const bool with_sdc : {false, true}) {
+    fast::Constraints constraints;
+    if (with_sdc) {
+      constraints.clocks.push_back({"v", "", 1000, 0, 0});
+    }
+    fast::complete_constraints(constraints, netlist, !with_sdc, true, 1000, 12);
+    std::map<std::string, float> load;
+    std::map<std::string, bool>  checked;
+    for (const auto& output : constraints.outputs) {
+      load[output.port]    += output.load_ff;
+      checked[output.port]  = checked[output.port] || output.check;
+    }
+    EXPECT_EQ(load["out"], 12) << with_sdc;
+    EXPECT_EQ(load["mem:in_3[0]"], 0) << with_sdc;
+    EXPECT_TRUE(checked["out"]) << with_sdc;
+    EXPECT_TRUE(checked["mem:in_3[0]"]) << with_sdc;  // still an endpoint
+  }
+}
+
 TEST(PhysicalRank, MinimumOutputDelaySurvivesFrozenCheckpoint) {
   Design design;
   auto config = options();

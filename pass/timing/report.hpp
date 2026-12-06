@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/physical_rc.hpp"
 #include "engine.hpp"
@@ -47,5 +48,29 @@ struct Report_inputs {
 };
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                         const std::shared_ptr<const physical::Parasitics>& placed = nullptr);
+
+// The unplaced timing of that report as a session: the mapped hierarchy of `top` bound in place (bind_hier), the
+// constraints read and completed, and an engine evaluated with the synthesis wire estimate. A caller that changes the
+// types of bound cells (Netlist::retype, or Engine::resize_cell left in place) or the nets of their pins
+// (Engine::set_net left in place) calls evaluate() again: the edits become the netlist (Netlist::commit_edits) and a
+// fresh engine times it as it is, with the wire estimate of its new pin capacitances and, when the inputs carry a
+// policy, the criticality select_critical_targets reads. The graph must outlive the session and keep its cells.
+class Synth_timing {
+public:
+  Synth_timing(hhds::Graph& top, const Report_inputs& inputs);
+  ~Synth_timing();
+  Synth_timing(const Synth_timing&)            = delete;
+  Synth_timing& operator=(const Synth_timing&) = delete;
+
+  void                                          evaluate();
+  [[nodiscard]] Engine&                         engine();
+  [[nodiscard]] const Bound_graph&              bound() const;
+  // What the constraint reader and the binding could not honor.
+  [[nodiscard]] const std::vector<std::string>& unsupported() const;
+
+private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 
 }  // namespace livehd::timing::fast

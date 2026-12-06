@@ -182,3 +182,21 @@ TEST(LibertyStream, FilesAreReadInOrderAndAnInputIsAllOrNothing) {
   EXPECT_EQ(livehd::liberty::scan_liberty_files(truncated, none), 0U);
   EXPECT_TRUE(none.events.empty());
 }
+
+TEST(LibertyStream, NumericExpressionsAcrossBlockCuts) {
+  const std::string source = R"(library(L){
+    VDD /* declaration */ = 0.07;
+    nom_voltage : 0.63 /* offset */ +
+       VDD;
+    cell(A){ local = 4; area : -(1e-2) + local / 2; }
+    cell(B){ area : VDD; }
+  })";
+  for (auto block : {1U, 3U, 64U}) {
+    const auto events = scan(source, block);
+    ASSERT_EQ(events.size(), 5);
+    EXPECT_NE(events[1].find("area : 1.99"), std::string::npos);
+    EXPECT_NE(events[2].find("area : 0.07"), std::string::npos);
+    EXPECT_NE(events[3].find("nom_voltage : 0.7;"), std::string::npos);
+    EXPECT_THROW(scan("library(L){ nom_voltage : 1/* gap */2; }", block), std::invalid_argument);
+  }
+}

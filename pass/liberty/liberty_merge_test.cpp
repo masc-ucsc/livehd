@@ -228,3 +228,70 @@ TEST(LibertyMerge, SeveralGroupsInOneFileAndMalformedText) {
 }
 
 }  // namespace
+
+TEST(LibertyMerge, ExpressionsAreResolvedBeforeComparingCornersAndCellModels) {
+  auto corner = [](const std::string& name, const char* rail) {
+    return lib::Liberty_source{name,
+                               std::format(R"(library({}) {{
+      nom_process : 1; nom_temperature : 25; VDD = {}; nom_voltage : 0.63 + VDD;
+      cell(INV) {{ area : 2 * VDD; }}
+    }})",
+                                           name,
+                                           rail)};
+  };
+  const auto plan = lib::merge_liberty({corner("slow", ".07"), corner("fast", ".17")});
+  ASSERT_EQ(plan.corners.size(), 2);
+  EXPECT_EQ(plan.corners[0].name, "P1_V0.7_T25");
+  EXPECT_EQ(plan.corners[1].name, "P1_V0.8_T25");
+  for (const auto& result : plan.corners) {
+    ASSERT_FALSE(result.verbatim);
+    EXPECT_EQ(result.text.find("VDD"), std::string::npos);
+  }
+  EXPECT_DOUBLE_EQ(lib::timing::parse(plan.corners[0].text).cells.at("INV").area, .14);
+  EXPECT_DOUBLE_EQ(lib::timing::parse(plan.corners[1].text).cells.at("INV").area, .34);
+}
+
+TEST(LibertyMerge, RejectsUnboundOrMalformedNumericExpressions) {
+  for (const auto rhs : {"0.63 + VDD", "1 / (2 - 2)", "1 +", "(1 + 2", "2 ^ 3", "1e309", "1e308 * 10", "0.7 junk", "sin(1)"}) {
+    const auto source = std::format("library(x) {{ voltage_map(VDD, 0.1); nom_voltage : {}; }}", rhs);
+    try {
+      lib::merge_liberty({
+          {"input.lib", source}
+      });
+      ADD_FAILURE() << "accepted " << rhs;
+    } catch (const std::invalid_argument& e) {
+      EXPECT_NE(std::string_view(e.what()).find("nom_voltage"), std::string::npos) << e.what();
+    }
+  }
+}
+
+TEST(LibertyMerge, ScopedVariablesAndOperatingConditionDependentRails) {
+  const auto plan = lib::merge_liberty({
+      {"input.lib", R"(library(x) {
+    scale = -(1e-1 + .15) * +2;
+    define(custom_cap, cell, float);
+    input_voltage(in) { vil : -scale * VDD; vih : VCC; vimin : VSS; vimax : VDD + 0.5; }
+    output_voltage(out) { vol : VSS; voh : VDD; vomin : VSS - 0.3; vomax : VCC + 0.3; }
+    cell(A) {
+      scale = (1+2)*4/2;
+      area : scale - 2 * 2
+      custom_cap : scale / 2;
+      pin(scale) { direction : input; }
+      pin(Q) { direction : output; function : "scale + VDD"; }
+    }
+    cell(B) { area : -scale; }
+  })"}
+  });
+  ASSERT_EQ(plan.corners.size(), 1);
+  const auto& text = plan.corners.front().text;
+  EXPECT_NE(text.find("(-0.5) * VDD"), text.npos);
+  EXPECT_NE(text.find("VCC + 0.3"), text.npos);
+  EXPECT_NE(text.find("custom_cap : 3;"), text.npos);
+  EXPECT_NE(text.find("function : \"scale + VDD\""), text.npos);
+  const auto library = lib::timing::parse(text);
+  EXPECT_DOUBLE_EQ(library.cells.at("A").area, 2);
+  EXPECT_DOUBLE_EQ(library.cells.at("B").area, .5);
+  EXPECT_THROW(lib::timing::parse("library(a){X=1;} library(b){nom_voltage:X;}"), std::invalid_argument);
+  EXPECT_THROW(lib::timing::parse("library(a){define(count,library,integer); count: 1/2;}"), std::invalid_argument);
+  EXPECT_NO_THROW(lib::timing::parse("library(a){define(area,library,string); area: typical;}"));
+}

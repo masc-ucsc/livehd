@@ -61,6 +61,8 @@ public:
     bool                               delay_ps    = false;
     std::string                        crit_output;  // region output port with the worst arrival (a name)
     std::string                        crit_src;
+    std::string                        structure;  // Region_qor::structure
+    std::vector<uint32_t>              cover;      // Region_qor::cover
     int                                div_blackbox    = 0;
     uint64_t                           digest0         = 0;
     uint64_t                           digest1         = 0;

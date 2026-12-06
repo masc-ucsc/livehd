@@ -10,6 +10,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <print>
 #include <stdexcept>
 #include <string>
@@ -281,6 +282,13 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
     row.crit_output = gets("crit_output");
     row.io_env      = gets("io_env");
     row.crit_src    = gets("crit_src");
+    row.structure   = gets("structure");
+    if (auto m = v.FindMember("cover"); m != v.MemberEnd() && m->value.IsArray() && !row.structure.empty()) {
+      row.cover.reserve(m->value.Size());
+      for (const auto& literal : m->value.GetArray()) {
+        row.cover.push_back(literal.IsUint() ? literal.GetUint() : std::numeric_limits<uint32_t>::max());
+      }
+    }
     if (auto m = v.FindMember("div_blackbox"); m != v.MemberEnd() && m->value.IsInt()) {
       row.div_blackbox = m->value.GetInt();
     }
@@ -685,6 +693,8 @@ bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLi
   row.logic_depth  = q.logic_depth;
   row.crit_output  = q.crit_output;
   row.crit_src     = q.crit_src;
+  row.structure    = q.structure;
+  row.cover        = q.cover;
   row.div_blackbox = q.div_blackbox;
   if (q.hook_evidence && q.hook_evidence->size() <= max_evidence_bytes) {
     row.evidence = q.hook_evidence;
@@ -971,6 +981,14 @@ void Region_cache::save_to(const std::string& directory, bool strict) {
         evidence ? evidence->size() : 0,
         evidence ? fnv1a64(*evidence) : 0);
     out.pop_back();
+    if (!r.structure.empty()) {  // -1: a cell that realizes no literal
+      out += std::format(",\"structure\":\"{}\",\"cover\":[", json_util::escape(r.structure));
+      for (size_t i = 0; i < r.cover.size(); ++i) {
+        out += i != 0 ? "," : "";
+        out += r.cover[i] == std::numeric_limits<uint32_t>::max() ? std::string{"-1"} : std::to_string(r.cover[i]);
+      }
+      out += "]";
+    }
     out += std::format(",\"io_env\":\"{}\"}}", json_util::escape(r.io_env));
   }
   out += "}}";

@@ -218,5 +218,59 @@ TEST(Sizer, TheMapperSizesItsCoverAgainstTheTarget) {
   EXPECT_EQ(test::simulate(sized.netlist, lib.cells(), values), test::simulate(g, values));
 }
 
+TEST(Sizer, AMeasuredWireLoadsTheCellThatDrivesIt) {
+  const auto   lib = test::timed_library_of(test::sized_library());
+  Size_options options;
+  options.target         = 60;
+  options.output_load_ff = {1};
+  auto plain             = chain(lib, "INVx1");
+  EXPECT_EQ(size_netlist(plain.net, lib, options).upsized, 0U);  // it meets the target with no wire
+  // 10 fF of wire behind the second inverter, as a placement measured it.
+  options.wire_ff  = {0, 10, 0};
+  auto       wired = chain(lib, "INVx1");
+  const auto timed
+      = [&](const Builder& b) { return time_netlist(b.net, lib, {}, options.output_load_ff, {}, options.wire_ff).delay; };
+  const auto before = timed(wired);
+  EXPECT_GT(before, delay_of(plain, options) + 30);  // 4 ps per fF on an INVx1
+  EXPECT_GT(size_netlist(wired.net, lib, options).upsized, 0U);
+  EXPECT_NE(wired.name(1), "INVx1");
+  EXPECT_LT(timed(wired), before);
+}
+
+TEST(Sizer, TheMapperLoadsARootWithItsMeasuredWire) {
+  const auto            lib = test::timed_library_of(test::sized_library());
+  Subject               g;
+  std::vector<uint32_t> in;
+  for (int i = 0; i < 4; ++i) {
+    in.push_back(g.add_source());
+  }
+  g.outputs.push_back(g.add_and(g.add_and(in[0], in[1]), g.add_and(in[2], in[3])));
+  Map_options options;
+  options.size     = true;
+  const auto plain = map(g, lib, options);
+  ASSERT_TRUE(plain.ok);
+  EXPECT_EQ(plain.stats.wired, 0U);
+  options.target = plain.stats.delay;  // what the cover reaches with no wire
+  options.wire_ff.assign(2 * g.nodes.size(), 0.0F);
+  uint32_t rooted = 0;
+  for (const auto root : plain.roots) {
+    if (root != Map_result::kNoRoot) {
+      options.wire_ff[root] = 20;
+      ++rooted;
+    }
+  }
+  const auto wired = map(g, lib, options);
+  ASSERT_TRUE(wired.ok);
+  EXPECT_EQ(wired.roots, plain.roots);  // the cover does not read the wire
+  EXPECT_EQ(wired.stats.wired, rooted);
+  EXPECT_GT(wired.stats.upsized, 0U);  // the sizing does
+  EXPECT_GT(wired.stats.delay, plain.stats.delay);
+  std::vector<uint64_t> values;
+  for (unsigned i = 0; i < 4; ++i) {
+    values.push_back(kVar[i]);
+  }
+  EXPECT_EQ(test::simulate(wired.netlist, lib.cells(), values), test::simulate(g, values));
+}
+
 }  // namespace
 }  // namespace livehd::tmap

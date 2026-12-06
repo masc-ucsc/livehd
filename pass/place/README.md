@@ -520,6 +520,21 @@ restart, `wl_resynth/history.jsonl` retains the decisions for earlier attempts.
 Ordinary buffer counts are in
 `virtual_buffers/report.json`.
 
+### Cones planned on the incremental timer (opt-in)
+
+With `synth.timing.targets=true` and `pass.usyn.tmap=native` the critical-cone
+step changes: the fanout-free cones of the failing shared targets are mapped
+again (delay mapping, then the mapping with area recovery), proved, and tried
+on the what-if timer without copying or placing anything. The cones the timer
+keeps are spliced together, ECO-legalized and confirmed by one full
+evaluation; when it refuses them the more critical half is tried. The step
+runs after the final solve as `pass.place.resynth.final` (before it with a
+physical clock tree, the route handoff or GUI repair) and reports in
+`resynth_final.json` (`qor.place.resynth_final`): where every root went, the
+kept cones, each confirmation and why one was refused. A cone that grows the
+design is refused when `synth.place.growth` is used up. Numbers:
+`todo/livehd/2t-tmap.html#step7-status`.
+
 ### Whole-color resynthesis inside final (`synth.place.color_resynth`, opt-in)
 
 `resynthesize_colors` (`resynthesize.cpp`, declared in `repair.hpp`) is the coarse sibling of the cone step. It works on

@@ -28,6 +28,16 @@ the kernel hands it to the timers like a `synth.macro_liberty` file. The kernel 
 of their smallest inverter (slowest: mapping, sizing, setup; fastest: hold) and reports them under
 `-d synth.liberty`.
 
+Numeric simple attributes read by LiveHD accept decimal and scientific literals, variables, parentheses,
+unary signs, and binary `+`, `-`, `*`, and `/`. A declaration takes effect at its statement and is visible
+in its group and nested groups. For example, `VDD = 0.07; nom_voltage : 0.63 + VDD;` gives a nominal
+voltage of 0.70. Numeric custom attributes declared with `define(name, group, float|integer)` use the same
+arithmetic. Undefined variables, division by zero, trailing tokens and non-finite results are errors.
+The readers resolve each library before comparing corners or passing it to an external mapper or timer.
+In the eight level attributes of `input_voltage` and `output_voltage`, undeclared `VDD`, `VSS`, and
+`VCC` retain their Liberty operating-condition semantics. A `voltage_map` associates a rail with a power
+pin. Arithmetic in `nom_voltage` uses the explicit variable declaration above.
+
 `lhd pass liberty gensim <file.lib> --emit-dir lg:models` uses LiveHD's Liberty reader
 to emit LGraph behavioral models for LEC and simulation. Each model preserves
 the Liberty cell name and pin names. For a combinational cell, each output

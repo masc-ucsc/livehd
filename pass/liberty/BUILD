@@ -34,11 +34,20 @@ cc_library(
 )
 
 cc_library(
+    name = "liberty_expression",
+    srcs = ["liberty_expression.cpp"],
+    hdrs = ["liberty_expression.hpp"],
+    deps = [":scanner"],
+    visibility = ["//visibility:public"],
+    copts = COPTS,
+)
+
+cc_library(
     name = "timing_model",
     srcs = ["timing_model.cpp"],
     hdrs = ["nldm.hpp", "timing_model.hpp"],
     copts = COPTS,
-    deps = [":scanner", ":units"],
+    deps = [":liberty_expression", ":scanner", ":units"],
     visibility = ["//visibility:public"],
 )
 
@@ -62,6 +71,8 @@ filegroup(
         "clock_topology.hpp",
         "liberty_dff.cpp",
         "liberty_dff.hpp",
+        "liberty_expression.cpp",
+        "liberty_expression.hpp",
         "liberty_stream.cpp",
         "liberty_stream.hpp",
         "liberty_text.cpp",
@@ -84,7 +95,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = [":scanner", "//core", "@zlib//:zlib"],
+    deps = [":liberty_expression", ":scanner", "//core", "@zlib//:zlib"],
 )
 
 # A library without the tables no reader here takes anything from (CCS, LVF,
@@ -96,7 +107,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = [":liberty_text", ":scanner"],
+    deps = [":liberty_expression", ":liberty_text", ":scanner"],
 )
 
 # The slim contract: only the listed groups go, however the blocks cut the
@@ -153,7 +164,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = [":scanner"],
+    deps = [":liberty_expression", ":scanner"],
 )
 
 cc_test(
@@ -179,6 +190,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":clock_function",
+        ":liberty_expression",
         ":liberty_text",
         ":scanner",
         ":units",
@@ -219,6 +231,6 @@ cc_library(
 
 filegroup(
     name = "timing_model_sources",
-    srcs = ["nldm.hpp", "timing_model.cpp", "timing_model.hpp"],
+    srcs = ["liberty_expression.cpp", "liberty_expression.hpp", "nldm.hpp", "timing_model.cpp", "timing_model.hpp"],
     visibility = ["//visibility:public"],
 )

@@ -489,6 +489,26 @@ false path or clock groups win; a block without any clock is reported under a vi
 with <code>-from</code>/<code>-to</code>, a false path from a register to some of its endpoints, hold at output
 ports. A clock on the pin of a cell the Liberty does not have (an uncharacterized macro) has no pin to start
 from: the binder leaves such instances out, and the clock is reported as without a source.</li>
+<li><strong>Memory endpoints saw <code>synth.io_load</code> (found and changed 2026-12-05 from
+<a href="2t-tmap.html#step6-design">2t-tmap design sizing</a>, not committed):</strong> the binder makes every bit a
+native memory samples an output-port endpoint, and <code>complete_constraints</code> gave each one the load of a
+primary output (16 inverter inputs). One dino net into 33 register-file bits carried 364 fF and set the worst path
+of the design (1,703 ps; 707 ps without it); minion 2,004 to 1,463 ps. Those endpoints are now
+<code>Port::internal</code> and see no external load. Tests: <code>physical_rank_test</code>
+(<code>AnEndpointInsideTheDesignSeesNoIoLoad</code>).</li>
+<li><strong>Two inputs of a cell could not trade nets (same date, not committed):</strong> the order puts a sink
+right behind its own driver, so the other input of the cell can come before the net it would join, and
+<code>Engine::set_net</code> refused a pin swap. A sink that comes before its new driver now moves behind it when
+every pin it reaches inside its cell comes later still (it keeps that place after a rollback: still a valid order);
+a real loop is refused as before. <code>Netlist::commit_edits</code> turns kept edits into the netlist (compact
+nets, sinks in pin order, pins levelized again), since <code>order()</code> does not follow an edit;
+<code>Synth_timing::evaluate</code> calls it before the next engine. Test:
+<code>FastEngineEdits.TwoInputsOfACellTradeNets</code> (incremental state equal to a fresh netlist, rollback, commit).</li>
+<li><strong>Shared names in the hierarchical binding (same date, not committed):</strong> an unnamed region wrapper adds
+nothing to the logical path, so the gates of two regions could carry one name (<code>g1_INVx1</code>) and a lookup by
+name reached the first. <code>bind_hier</code> keeps the wrapper scope on names taken more than once, as a flattened
+copy with physical names does. Test: <code>bind_graph_test</code>
+(<code>CellsOfUnnamedWrappersThatShareANameKeepTheirScope</code>).</li>
 </ul>
 
 <h2>Facts to confirm first</h2>
@@ -613,6 +633,8 @@ optimistic exactly on the critical nets.</li>
 
 <h2>Open points</h2>
 <ul>
+<li>The load of a bit a native memory samples (2026-12-05): 0 now, 16 inverter inputs before. One library pin per
+bit would be the closer model; it needs a pin to take it from. To confirm by the owner.</li>
 <li>Stitching by boundary values and re-timing instead of port-to-port summaries (see the note on
 R5).</li>
 <li>Option names: proposed <code>synth.timing.engine=opentimer|fast</code>,

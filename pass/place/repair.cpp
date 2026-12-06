@@ -2766,6 +2766,9 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
   return result;
 }
 bool            timing_improves(const Timing_feedback& before, const Timing_feedback& after) { return retain(before, after); }
+std::vector<std::string_view> timing_refusals(const Timing_feedback& before, const Timing_feedback& after) {
+  return retention_failures(before, after);
+}
 Timing_feedback timing_feedback(std::string_view text) {
   rapidjson::Document json;
   json.Parse(text.data(), text.size());

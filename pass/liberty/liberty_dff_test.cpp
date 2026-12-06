@@ -1491,3 +1491,16 @@ TEST(LibertyBundle, MemoryBundlePortsKeepTheirRoles) {
   }
   EXPECT_EQ(roles, "CK A0:ad A1:ad D0:ad D1:ad Q0:reg Q1:reg ");
 }
+
+TEST(LibertyFunction, TechProxyUsesTheWholeExpression) {
+  const auto file = write_lib("expr.lib", R"(library (L) {
+    VDD = 7e-2; nom_voltage : 0.63 + VDD;
+    cell(INV) { area : 2 * (1 + VDD); pin(A) { direction : input; }
+      pin(Y) { direction : output; function : "!A"; } }
+  })");
+  const auto proxy = livehd::liberty::tech_proxy(file);
+  ASSERT_TRUE(proxy);
+  ASSERT_TRUE(proxy->voltage);
+  EXPECT_DOUBLE_EQ(*proxy->voltage, .7);
+  EXPECT_DOUBLE_EQ(proxy->not_area, 2.14);
+}

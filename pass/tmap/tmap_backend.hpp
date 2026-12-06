@@ -11,6 +11,7 @@
 
 #include "mapper.hpp"
 #include "match_library.hpp"
+#include "physical_record.hpp"
 #include "region_backend.hpp"
 
 namespace livehd::tmap {
@@ -20,6 +21,8 @@ struct Backend_options : synth::Driver_options {
   uint32_t cut_limit   = 12;
   uint32_t flow_rounds = 2, exact_rounds = 2;  // 0 and 0: map for delay alone
   bool     sizing = true;                      // size the gates of every region against its budget (sizer.hpp)
+  // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
+  std::shared_ptr<const synth::Physical_record> physical;
 };
 
 class Tmap_backend final : public synth::Region_backend {

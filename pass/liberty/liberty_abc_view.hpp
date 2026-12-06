@@ -24,7 +24,7 @@
 namespace livehd::liberty {
 
 // Part of the identity of anything derived from a view: bump it when the kept keys or the output change.
-inline constexpr int kAbcViewVersion = 1;
+inline constexpr int kAbcViewVersion = 2;
 
 // Writes the view of the Liberty file `path` (a `.gz` one decompressed) to `out`. False, with the reason in
 // `why`, when the file cannot be read to its end, holds no complete library group, or `out` cannot be written.

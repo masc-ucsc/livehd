@@ -116,6 +116,31 @@ uint32_t expand_table(Subject& g, uint64_t t, unsigned k, std::span<const uint32
 }
 }  // namespace
 
+uint64_t digest(const Subject& subject) {
+  uint64_t   hash = 0xcbf29ce484222325ULL;  // FNV-1a over 32-bit words
+  const auto mix  = [&](uint32_t word) {
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+      hash = (hash ^ ((word >> shift) & 0xFFU)) * 0x100000001b3ULL;
+    }
+  };
+  mix(static_cast<uint32_t>(subject.nodes.size()));
+  for (const auto& node : subject.nodes) {
+    mix(static_cast<uint32_t>(node.kind));
+    mix(node.in[0]);
+    mix(node.in[1]);
+  }
+  mix(static_cast<uint32_t>(subject.sources.size()));
+  for (const auto source : subject.sources) {
+    mix(source);
+  }
+  mix(static_cast<uint32_t>(subject.outputs.size()));
+  for (const auto output : subject.outputs) {
+    mix(output);
+  }
+  mix(subject.latches);
+  return hash;
+}
+
 Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes) {
   using synth::Lnet;
   Subject g;
@@ -684,13 +709,14 @@ void Mapper::emit(Map_result& result) const {
     }
     signal[2 * g_.sources[i]] = sig;
   }
-  const auto add_cell = [&](uint32_t type, std::vector<uint32_t> fanins) {
+  const auto add_cell = [&](uint32_t type, std::vector<uint32_t> fanins, uint32_t root) {
     Cells::Cell cell;
     cell.type   = type;
     cell.fanins = std::move(fanins);
     cell.output = static_cast<uint32_t>(out.signals.size());
     out.signals.push_back({Cells::Kind::cell, static_cast<uint32_t>(out.cells.size())});
     out.cells.push_back(std::move(cell));
+    result.roots.push_back(root);
     return out.cells.back().output;
   };
   for (uint32_t node = 1; node < g_.nodes.size(); ++node) {
@@ -702,7 +728,7 @@ void Mapper::emit(Map_result& result) const {
       }
       const auto& impl = impl_[v];
       if (impl.kind == Kind::inverter) {
-        signal[v] = add_cell(lib_.inverter(), {signal[v ^ 1U]});
+        signal[v] = add_cell(lib_.inverter(), {signal[v ^ 1U]}, v);
         ++result.stats.inverters;
       } else if (impl.kind == Kind::gate) {
         const auto&           cut = cuts_[impl.cut];
@@ -710,7 +736,7 @@ void Mapper::emit(Map_result& result) const {
         for (unsigned i = 0; i < cut.k; ++i) {
           fanins[impl.match->leaf_pin[i]] = signal[leaf_lit(cut, *impl.match, i)];
         }
-        signal[v] = add_cell(impl.match->gate, std::move(fanins));
+        signal[v] = add_cell(impl.match->gate, std::move(fanins), v);
       }
     }
   }
@@ -723,7 +749,7 @@ void Mapper::emit(Map_result& result) const {
       return signal[lit];
     }
     if (constant[lit] == Cells::kNone) {
-      constant[lit] = add_cell(lib_.constant(lit == 1), {});
+      constant[lit] = add_cell(lib_.constant(lit == 1), {}, Map_result::kNoRoot);
     }
     return constant[lit];
   };
@@ -900,8 +926,20 @@ Map_result Mapper::run() {
   }
   emit(result);
   result.stats.buffers = buffer_fanout(result.netlist, lib_, opt_.max_fanout);
+  result.roots.resize(result.netlist.cells.size(), Map_result::kNoRoot);  // the buffers of a tree realize no node
+  // The measured wire of a literal loads the cell that realizes it now.
+  std::vector<double> wire;
+  if (!opt_.wire_ff.empty() || opt_.wire_default_ff > 0) {
+    wire.assign(result.netlist.cells.size(), 0.0);
+    for (size_t c = 0; c < wire.size(); ++c) {
+      const auto root     = result.roots[c];
+      wire[c]             = root < opt_.wire_ff.size() && opt_.wire_ff[root] > 0 ? opt_.wire_ff[root] : opt_.wire_default_ff;
+      result.stats.wired += wire[c] > 0 ? 1 : 0;
+    }
+  }
   if (opt_.size && (opt_.target > 0 || !opt_.required.empty())) {
     Size_options sizing;
+    sizing.wire_ff        = wire;
     sizing.target         = opt_.target;
     sizing.arrival        = opt_.arrival;
     sizing.input_slew_ps  = opt_.input_slew_ps;
@@ -923,7 +961,7 @@ Map_result Mapper::run() {
       --result.stats.gates;  // a constant is no cell
     }
   }
-  const auto timing         = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps);
+  const auto timing         = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire);
   result.stats.delay        = timing.delay;
   result.stats.depth        = timing.depth;
   result.stats.worst_output = timing.worst_output;
@@ -938,7 +976,8 @@ Map_result map(const Subject& subject, const Match_library& library, const Map_o
 }
 
 Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library& lib, std::span<const double> arrival,
-                            std::span<const double> output_load_ff, std::span<const double> input_slew_ps) {
+                            std::span<const double> output_load_ff, std::span<const double> input_slew_ps,
+                            std::span<const double> wire_ff) {
   using Cells = synth::Cell_netlist;
   Netlist_timing                     timing;
   const auto                         signals = net.signals.size();
@@ -947,6 +986,9 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
   std::vector<std::vector<uint32_t>> readers(signals);
   for (uint32_t c = 0; c < net.cells.size(); ++c) {
     const auto& cell = net.cells[c];
+    if (c < wire_ff.size()) {
+      load[cell.output] += wire_ff[c];
+    }
     for (uint32_t p = 0; p < cell.fanins.size(); ++p) {
       const auto s = cell.fanins[p];
       if (s == Cells::kNone) {

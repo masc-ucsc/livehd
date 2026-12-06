@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "liberty_expression.hpp"
 #include "nldm.hpp"
 #include "scanner.hpp"
 #include "units.hpp"
@@ -164,6 +165,17 @@ class Parser {
         }
         std::string value = token.text;
         advance();
+        if (voltage_level_attribute(owner.kind, key)) {
+          // The shared expression reader validated the formula. Keep its rails symbolic.
+          while (!token.text.empty() && !is(";") && !is("}")) {
+            auto ahead = lexer;
+            if (ahead.next().text == ":") {
+              break;  // next attribute without a semicolon
+            }
+            value += " " + token.text;
+            advance();
+          }
+        }
         owner.attributes[key] = {std::move(value)};
         if (is(";")) {
           advance();
@@ -706,7 +718,8 @@ Clock_structure clock_structure(const Group& cell) {
   return result;
 }
 Library parse_library(std::string_view text, Clock_structures* clocks) {
-  const auto syntax = Parser(text).parse();
+  const auto resolved = Liberty_expressions{}.rewrite(text);
+  const auto syntax   = Parser(resolved ? std::string_view{*resolved} : text).parse();
   Library    result;
   bool       first = true;
   for (const auto& library : syntax.groups) {

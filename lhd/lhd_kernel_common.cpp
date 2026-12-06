@@ -53,6 +53,7 @@
 #include "liberty_merge.hpp"
 #include "liberty_slim.hpp"
 #include "liberty_text.hpp"
+#include "pass/liberty/liberty_expression.hpp"
 #include "lnast.hpp"
 #include "log.hpp"
 #include "node_util.hpp"
@@ -965,7 +966,7 @@ struct Liberty_resolution {
   std::vector<std::string> notes, warnings;
 };
 
-constexpr std::string_view kLibertyMergeVersion = "liberty-merge-2";
+constexpr std::string_view kLibertyMergeVersion = "liberty-merge-3";
 
 bool load_liberty_manifest(const fs::path& manifest, Liberty_resolution& out) {
   std::ifstream in(manifest);
@@ -1026,7 +1027,7 @@ fs::path liberty_artifact_dir(const Options& opts) {
              : fs::temp_directory_path() / std::format("lhd_liberty_{}", static_cast<unsigned long>(::getuid()));
 }
 
-// Below this every pass over a library costs a few milliseconds whatever it holds: it is read as it is.
+// Below this size keep all groups and materialize a file only when expressions change it.
 constexpr uint64_t kLibertySlimMinBytes = uint64_t{16} << 20;
 }  // namespace
 
@@ -1044,54 +1045,76 @@ std::string slim_liberty(const Options& opts, const std::string& path) {
   } else if (path.ends_with(".gz")) {
     least /= 8;  // the text is several times the file
   }
-  if (size < least) {
-    return path;
-  }
   const auto             dir = liberty_artifact_dir(opts);
   const std::scoped_lock lock(mutex);
-  const auto             memo = path + "\n" + dir.string();
+  // Named by what a run can learn without opening the library: a later run goes straight to the copy.
+  std::error_code        unresolved;
+  const auto             canonical = fs::weakly_canonical(path, unresolved);
+  const auto             written   = fs::last_write_time(path, ec).time_since_epoch().count();
+  const auto             identity  = std::format("liberty-slim-{}|{}|{}|{}",
+                                                 livehd::liberty::kSlimVersion,
+                                                 unresolved ? path : canonical.string(),
+                                                 size,
+                                                 written);
+  const auto             id        = std::format("{:016x}", lh::woothash64(identity.data(), identity.size(), 1021));
+  const auto             slim      = dir / (id + ".slim.lib");
+  const auto             whole     = dir / (id + ".whole");  // an earlier run found nothing worth leaving out
+  const auto             memo      = identity + "\n" + dir.string();
   if (const auto it = resolved.find(memo); it != resolved.end()) {
     return it->second;
   }
-  // Named by what a run can learn without opening the library: a later run goes straight to the copy.
-  std::error_code unresolved;
-  const auto      canonical = fs::weakly_canonical(path, unresolved);
-  const auto      written   = fs::last_write_time(path, ec).time_since_epoch().count();
-  const auto      identity  = std::format("liberty-slim-{}|{}|{}|{}",
-                                          livehd::liberty::kSlimVersion,
-                                          unresolved ? path : canonical.string(),
-                                          size,
-                                          written);
-  const auto      id        = std::format("{:016x}", lh::woothash64(identity.data(), identity.size(), 1021));
-  const auto      slim      = dir / (id + ".slim.lib");
-  const auto      whole     = dir / (id + ".whole");  // an earlier run found nothing worth leaving out
-  auto&           result    = resolved.emplace(memo, path).first->second;
+  auto remember = [&](std::string result) { return resolved.emplace(memo, std::move(result)).first->second; };
   if (fs::exists(whole, ec)) {
-    return result;
+    return remember(path);
   }
   if (fs::is_regular_file(slim, ec)) {
-    result = slim.string();
+    const auto result = slim.string();
     livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
         .msg("synth.liberty: {} is read from its slim copy {}", path, result)
         .emit();
-    return result;
+    return remember(result);
+  }
+  if (size < least) {
+    if (const auto text = livehd::liberty::read_liberty_file(path)) {
+      try {
+        if (const auto normalized = livehd::liberty::Liberty_expressions{}.rewrite(*text)) {
+          fs::create_directories(dir);
+          write_whole_file(slim, *normalized);
+          return remember(slim.string());
+        }
+      } catch (const std::invalid_argument& error) {
+        throw Lhd_error{"config", path + ": " + error.what(), ""};
+      }
+    }
+    return remember(path);
   }
   livehd::bench::Scope bench_phase;
   bench_phase.begin_phase("synth.liberty");
   fs::create_directories(dir, ec);
   // Another lhd process may make the same copy: publish it with a rename.
-  const auto                   partial = slim.string() + std::format(".{}.tmp", ::getpid());
-  std::string                  why     = "cannot write " + partial;
-  livehd::liberty::Slim_stats  stats;
-  bool                         made = false;
-  if (std::FILE* out = std::fopen(partial.c_str(), "wb"); out != nullptr) {
-    made = livehd::liberty::write_slim(path, out, &stats, &why);
+  const auto                  partial = slim.string() + std::format(".{}.tmp", ::getpid());
+  std::string                 why     = "cannot write " + partial;
+  livehd::liberty::Slim_stats stats;
+  bool                        made = false;
+  std::FILE* out = std::fopen(partial.c_str(), "wb");
+  try {
+    // Without a writable copy, only a library that needs no expression evaluation
+    // can still be handed to an external reader in place.
+    made = livehd::liberty::write_slim(path, out, &stats, &why) && out != nullptr;
+  } catch (const std::invalid_argument& error) {
+    if (out != nullptr) {
+      std::fclose(out);
+      fs::remove(partial, ec);
+    }
+    throw Lhd_error{"config", path + ": " + error.what(), ""};
+  }
+  if (out != nullptr) {
     made = std::fclose(out) == 0 && made;
-    if (made && stats.bytes_out > stats.bytes_in / 2) {
+    if (made && !stats.expressions_resolved && stats.bytes_out > stats.bytes_in / 2) {
       // An NLDM library: the copy would be the library again. Remember that, and read the file.
       fs::remove(partial, ec);
       std::ofstream{whole};
-      return result;
+      return remember(path);
     }
     if (made) {
       fs::rename(partial, slim, ec);
@@ -1101,13 +1124,16 @@ std::string slim_liberty(const Options& opts, const std::string& path) {
       fs::remove(partial, ec);
     }
   }
+  if (!made && stats.expressions_resolved) {
+    throw Lhd_error{"io", why, ""};
+  }
   if (!made) {  // every reader takes the library as it is
     livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
         .msg("synth.liberty: {} is read whole, no slim copy was made ({})", path, why)
         .emit();
-    return result;
+    return path;
   }
-  result = slim.string();
+  const auto result = slim.string();
   livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
       .msg("synth.liberty: {} ({} MB) is read from its slim copy {} ({} MB): {} CCS, LVF and noise groups left out",
            path,
@@ -1116,7 +1142,7 @@ std::string slim_liberty(const Options& opts, const std::string& path) {
            stats.bytes_out >> 20U,
            stats.groups_dropped)
       .emit();
-  return result;
+  return remember(result);
 }
 
 namespace {
@@ -1124,8 +1150,8 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
   static std::mutex                                mutex;
   static std::map<std::string, Liberty_resolution> resolved;
   const fs::path                                   dir = liberty_artifact_dir(opts);
-  const std::scoped_lock lock(mutex);
-  const auto             memo = absl::StrJoin(files, ",") + "\n" + dir.string();
+  const std::scoped_lock                           lock(mutex);
+  const auto                                       memo = absl::StrJoin(files, ",") + "\n" + dir.string();
   if (const auto it = resolved.find(memo); it != resolved.end()) {
     return it->second;
   }
@@ -1173,7 +1199,8 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
     bool                measured = true, volted = true;
     for (const auto& corner : plan.corners) {
       auto& c = corners.emplace_back();
-      c.path  = corner.verbatim ? corner.files.front() : (dir / std::format("{}.{}.lib", id, corner.name)).string();
+      c.path
+          = corner.verbatim ? slim_liberty(opts, corner.files.front()) : (dir / std::format("{}.{}.lib", id, corner.name)).string();
       if (!corner.verbatim) {
         write_whole_file(c.path, corner.text);
       }
@@ -1201,9 +1228,11 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
       }
       ranked_by = measured ? "inverter FO4 delay" : "supply voltage";
     }
-    out.setup    = corners[setup].path;
-    out.hold     = corners.size() > 1 ? corners[hold].path : std::string{};
-    out.separate = plan.separate;
+    out.setup = corners[setup].path;
+    out.hold  = corners.size() > 1 ? corners[hold].path : std::string{};
+    for (const auto& path : plan.separate) {
+      out.separate.push_back(slim_liberty(opts, path));
+    }
     out.notes    = plan.notes;
     out.warnings = plan.warnings;
     if (corners.size() == 1) {
@@ -1303,8 +1332,13 @@ std::string resolve_liberty_hold(const Options& opts) {
 }
 
 std::string resolve_macro_liberty(const Options& opts) {
-  auto       macros = synth_set(opts, "macro_liberty", "");
-  const auto files  = liberty_option_files(opts);
+  auto                     macros = synth_set(opts, "macro_liberty", "");
+  std::vector<std::string> paths;
+  for (const auto part : absl::StrSplit(macros, absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
+    paths.push_back(slim_liberty(opts, std::string(part)));
+  }
+  macros           = absl::StrJoin(paths, ",");
+  const auto files = liberty_option_files(opts);
   if (files.size() > 1) {
     try {
       for (const auto& path : resolve_liberty_list(opts, files).separate) {

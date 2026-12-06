@@ -3539,6 +3539,38 @@ sh_test(
     ],
 )
 
+# The workdir physical record (pass/synth/physical_record.hpp, todo 2t-tmap step 5): a placed run with the native
+# mapper records what it measured at the mapped roots, and the same logic mapped again takes the measured wires.
+sh_test(
+    name = "lhd_tmap_record_smoke",
+    size = "small",
+    timeout = "short",
+    srcs = ["lhd_tmap_record_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+# Cone restructuring on the incremental timer (pass/place/resynthesize.cpp, todo 2t-tmap step 7): with the shared
+# targets and the native mapper, the fanout-free cones of the targets are planned on the what-if timer of the final
+# placement, and a kept cone is spliced, confirmed and proved. sky130hd_comb7.*.part adds seven combinational cells
+# to the fixture library (copied unchanged from the OpenROAD-flow-scripts sky130hd platform, SkyWater PDK, Apache-2.0):
+# with the seven fixture cells alone the mapper has no other cone to offer.
+sh_test(
+    name = "lhd_tmap_resynth_smoke",
+    size = "small",
+    timeout = "short",
+    srcs = ["lhd_tmap_resynth_smoke.py"],
+    data = [
+        "sky130_fixture.py",
+        "sky130hd_comb7.lef.part",
+        "sky130hd_comb7.lib.part",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
 # USYN keeps a memory one native block (also under the domino profile, as a
 # `memory` barrier), native stage timing runs through its proxy macro, and the
 # placed netlist names every register and domino cell after its source state:

@@ -1307,6 +1307,213 @@ TEST(FastEngineEdits, AnEditThatBreaksTheOrderIsRefused) {
   EXPECT_NEAR(engine.wns(), engine.report().wns_ps, 1e-4);
 }
 
+TEST(FastEngineEdits, TwoInputsOfACellTradeNets) {
+  // Every XOR2 with its inputs on two nets trades them. A pin that then sits
+  // before its new driver in the order of the netlist is moved behind it.
+  size_t traded = 0, moved = 0;
+  for (const uint32_t seed : {3u, 4u, 9u}) {
+    Bench b;
+    const auto design = build_layered(b, seed, -1);
+    Bench pristine;
+    build_layered(pristine, seed, -1);
+    fast::Engine reference_base(*pristine.netlist, layered_constraints());
+    reference_base.evaluate();
+    const size_t pins = b.netlist->pins();
+    std::vector<uint32_t> position(pins, 0);
+    {
+      uint32_t at = 0;
+      for (const auto p : b.netlist->order()) {
+        position[p] = at++;
+      }
+    }
+    const auto trade_all = [&](fast::Engine &engine, bool count) {
+      const std::vector<float> cap{0, 0};
+      for (const auto g : design.gates) {
+        if (b.netlist->type_of(g) != b.types.find("XOR2")) {
+          continue;
+        }
+        const std::array<uint32_t, 2> pin{b.pin(g, "A"), b.pin(g, "B")};
+        const std::array<uint32_t, 2> net{b.netlist->net_of(pin[0]),
+                                          b.netlist->net_of(pin[1])};
+        if (net[0] == net[1]) {
+          continue;
+        }
+        std::array<uint32_t, 2> driver{};
+        std::array<std::vector<uint32_t>, 2> sinks;
+        for (size_t k = 0; k < 2; ++k) {
+          driver[k] = b.netlist->driver_of(net[k]);
+          for (const auto s : b.netlist->sinks_of(net[k])) {
+            sinks[k].push_back(s == pin[k] ? pin[1 - k] : s);
+          }
+          std::sort(sinks[k].begin(), sinks[k].end());
+        }
+        if (count) {
+          ++traded;
+          moved += position[pin[1]] < position[driver[0]] ||
+                   position[pin[0]] < position[driver[1]];
+        }
+        for (size_t k = 0; k < 2; ++k) {
+          const std::vector<float> zero(sinks[k].size() * 2, 0.f);
+          engine.set_net(driver[k], sinks[k], cap, zero, zero);
+        }
+      }
+    };
+    std::unique_ptr<fast::Netlist> clone;
+    std::unique_ptr<fast::Engine> fresh;
+    {
+      fast::Engine engine(*b.netlist, layered_constraints());
+      engine.evaluate();
+      const auto m = engine.mark();
+      trade_all(engine, true);
+      clone = clone_netlist(*b.netlist);
+      fresh = std::make_unique<fast::Engine>(*clone, layered_constraints());
+      fresh->evaluate();
+      EXPECT_NEAR(engine.wns(), fresh->report().wns_ps, 1e-3)
+          << "seed " << seed;
+      EXPECT_NEAR(engine.tns(), fresh->report().tns_ps, 1e-2);
+      expect_same_state(engine, *fresh, pins, "after the trades");
+      engine.rollback(m);
+      expect_same_state(engine, reference_base, pins,
+                        "after rolling the trades back");
+      // Each pair back on its first pins, then traded again and kept.
+      trade_all(engine, false);
+      engine.rollback(m);
+      trade_all(engine, false);
+      (void)engine.wns();
+    }
+    // The kept edits become the netlist: a new engine over it agrees.
+    b.netlist->commit_edits();
+    fast::Engine kept(*b.netlist, layered_constraints());
+    kept.evaluate();
+    expect_same_state(kept, *fresh, pins, "after the commit");
+    EXPECT_NEAR(kept.report().wns_ps, fresh->report().wns_ps, 1e-4);
+  }
+  EXPECT_GT(traded, 0u);
+  EXPECT_GT(moved, 0u) << "no trade needed a pin moved: the test would prove "
+                          "nothing about the order";
+}
+
+TEST(FastEngineEdits, ANewCellConnectsItsInputsInAnyOrder) {
+  // Every XOR2 with its inputs on two nets is replaced by a new XOR2. The new cell takes its place in the order when
+  // its first input is connected; when the driver of the second input comes later, the cell moves behind that one.
+  size_t replaced = 0, moved = 0;
+  for (const uint32_t seed : {3u, 4u, 9u}) {
+    for (const bool early_first : {true, false}) {
+      Bench      b;
+      const auto design = build_layered(b, seed, -1);
+      Bench      pristine;
+      build_layered(pristine, seed, -1);
+      fast::Engine reference_base(*pristine.netlist, layered_constraints());
+      reference_base.evaluate();
+      fast::Engine engine(*b.netlist, layered_constraints());
+      engine.evaluate();
+      const size_t          pins0 = b.netlist->pins(), cells0 = b.netlist->cells();
+      std::vector<uint32_t> position(pins0, 0);
+      {
+        uint32_t at = 0;
+        for (const auto p : b.netlist->order()) {
+          position[p] = at++;
+        }
+      }
+      const auto               m = engine.mark();
+      const std::vector<float> cap{0, 0};
+      for (const auto g : design.gates) {
+        if (b.netlist->type_of(g) != b.types.find("XOR2")) {
+          continue;
+        }
+        const std::array<uint32_t, 2> pin{b.pin(g, "A"), b.pin(g, "B")};
+        const std::array<uint32_t, 2> net{b.netlist->net_of(pin[0]), b.netlist->net_of(pin[1])};
+        const auto                    out = b.netlist->net_of(b.pin(g, "Y"));
+        if (net[0] == net[1] || net[0] == fast::no_index || net[1] == fast::no_index || out == fast::no_index) {
+          continue;
+        }
+        const std::array<uint32_t, 2> driver{b.netlist->driver_of(net[0]), b.netlist->driver_of(net[1])};
+        if (driver[0] >= pins0 || driver[1] >= pins0) {
+          continue;  // behind a cell this test added: its place in the first order is not known
+        }
+        const std::vector<uint32_t> readers(b.netlist->sinks_of(out).begin(), b.netlist->sinks_of(out).end());
+        const auto                  fresh = engine.add_cell(b.types.find("XOR2"));
+        std::array<size_t, 2>       order{0, 1};
+        if ((position[driver[0]] < position[driver[1]]) != early_first) {
+          std::swap(order[0], order[1]);
+        }
+        for (const auto k : order) {
+          std::vector<uint32_t> sinks;
+          for (const auto s : b.netlist->sinks_of(b.netlist->net_of(driver[k]))) {
+            if (s != pin[k]) {
+              sinks.push_back(s);
+            }
+          }
+          sinks.push_back(b.netlist->pin(fresh, k == 0 ? "A" : "B"));
+          const std::vector<float> zero(sinks.size() * 2, 0.f);
+          engine.set_net(driver[k], sinks, cap, zero, zero);
+        }
+        const std::vector<float> zero(readers.size() * 2, 0.f);
+        engine.set_net(b.netlist->pin(fresh, "Y"), readers, cap, zero, zero);
+        ++replaced;
+        moved += early_first;
+      }
+      EXPECT_GT(b.netlist->cells(), cells0) << "seed " << seed;
+      auto         clone = clone_netlist(*b.netlist);
+      fast::Engine fresh(*clone, layered_constraints());
+      fresh.evaluate();
+      EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3) << "seed " << seed << " early first " << early_first;
+      EXPECT_NEAR(engine.tns(), fresh.report().tns_ps, 1e-2);
+      expect_same_state(engine, fresh, clone->pins(), "after the new cells");
+      engine.rollback(m);
+      EXPECT_EQ(b.netlist->cells(), cells0);
+      expect_same_state(engine, reference_base, pins0, "after rolling the new cells back");
+      engine.end_edits();
+    }
+  }
+  EXPECT_GT(replaced, 0u);
+  EXPECT_GT(moved, 0u) << "no cell had its later driver connected last: the test would prove nothing about the order";
+}
+
+TEST(FastEngineEdits, ManyNewCellsReadOneDriver) {
+  // Each new cell takes part of the room between a driver and its nearest reader, so the room there runs out after a
+  // dozen cells: the next ones go to the room between the later readers instead of being refused.
+  Bench      b;
+  const auto design = build_layered(b, 3, -1);
+  Bench      pristine;
+  build_layered(pristine, 3, -1);
+  fast::Engine reference_base(*pristine.netlist, layered_constraints());
+  reference_base.evaluate();
+  fast::Engine engine(*b.netlist, layered_constraints());
+  engine.evaluate();
+  const size_t pins0 = b.netlist->pins(), cells0 = b.netlist->cells();
+  uint32_t     driver = fast::no_index;
+  for (const auto g : design.gates) {
+    if (const auto out = b.netlist->net_of(b.pin(g, "Y")); out != fast::no_index && !b.netlist->sinks_of(out).empty()) {
+      driver = b.netlist->driver_of(out);
+      break;
+    }
+  }
+  ASSERT_NE(driver, fast::no_index);
+  const auto               m = engine.mark();
+  const std::vector<float> cap{0, 0};
+  for (int k = 0; k < 40; ++k) {
+    const auto            net = b.netlist->net_of(driver);
+    std::vector<uint32_t> sinks(b.netlist->sinks_of(net).begin(), b.netlist->sinks_of(net).end());
+    const auto            fresh = engine.add_cell(b.types.find("XOR2"));
+    sinks.push_back(b.netlist->pin(fresh, "A"));
+    sinks.push_back(b.netlist->pin(fresh, "B"));
+    const std::vector<float> zero(sinks.size() * 2, 0.f);
+    ASSERT_NO_THROW(engine.set_net(driver, sinks, cap, zero, zero)) << "new cell " << k;
+  }
+  EXPECT_EQ(b.netlist->cells(), cells0 + 40);
+  auto         clone = clone_netlist(*b.netlist);
+  fast::Engine fresh(*clone, layered_constraints());
+  fresh.evaluate();
+  EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3);
+  EXPECT_NEAR(engine.tns(), fresh.report().tns_ps, 1e-2);
+  expect_same_state(engine, fresh, clone->pins(), "after the new cells");
+  engine.rollback(m);
+  EXPECT_EQ(b.netlist->cells(), cells0);
+  expect_same_state(engine, reference_base, pins0, "after rolling the new cells back");
+  engine.end_edits();
+}
+
 TEST(FastEngine, PropagatedClockUsesPortDriveAndIgnoresIdealTransitionAndDataDelay) {
   Bench      b({1});
   const auto port    = b.netlist->add_input_port("clk");

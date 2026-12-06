@@ -4,6 +4,7 @@
 // The region driver's vocabulary shared with every backend: a region's QoR
 // row, the stitched-design score of the ware trials, and the per-region option
 // overrides (region_opts).
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -93,6 +94,12 @@ struct Region_qor {
   bool        delay_ps    = false;  // true only when a physical timer produced this delay
   std::string crit_output;          // region output port with the worst arrival
   std::string crit_src;             // "file:line" of that output's original driver (may be empty)
+  // The cover of a mapper that keeps one (pass/tmap): a digest of the logic it covered and, for cell i of the
+  // mapped body (instance g<i>_<cell>), the literal of that logic the cell realizes; UINT32_MAX for a constant or a
+  // tree buffer. Stored with the cache row, so a hit reports the cover of the body it reuses. Both empty otherwise.
+  std::string           structure;
+  std::vector<uint32_t> cover;
+  int                   wired  = 0;  // cells loaded with a wire the workdir physical record measured; a cache hit reports 0
   // The mapping-objective decision (map_region's budget ladder), diagnostic
   // only -- a cache hit reports none of it. `budget` is the region's delay
   // budget in ps (target minus the register margin when it holds flops; <0 =

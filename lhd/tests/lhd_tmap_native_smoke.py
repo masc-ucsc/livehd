@@ -5,7 +5,10 @@ A: an ALU with registers maps to cells of the Liberty only, the report names the
    result, and lhd lec proves the mapped netlist PROVEN-full against the source.
 B: the same run again in the same workdir restores every mapped region from the cache.
 C: a delay target is accepted and the netlist is still PROVEN-full.
-D: an unknown provider name is a usage error that lists the three."""
+D: an unknown provider name is a usage error that lists the three.
+E: with the shared timing selector on (synth.timing.targets) and a library that has drive strengths, the whole
+   design is sized on the native timer after mapping: cells change drive strength, the total negative slack
+   improves, the worst slack is no worse than without the step, and the netlist is still PROVEN-full."""
 import json
 import os
 from pathlib import Path
@@ -101,4 +104,68 @@ bogus = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q',
                         f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=emap'],
                        capture_output=True, text=True, timeout=25)
 assert bogus.returncode != 0 and 'none|abc|native' in bogus.stdout + bogus.stderr, (bogus.stdout[-800:], bogus.stderr[-800:])
+
+
+# E: whole-design sizing on the cells the shared selector names.
+def stronger(text, name, factor=4):
+    """The fixture has one drive strength per cell: the same cell again, `factor` times as strong."""
+    start = text.index(f'cell ("sky130_fd_sc_hd__{name}_1")')
+    depth, end = 0, start
+    while True:
+        end = min(i for i in (text.find('{', end), text.find('}', end)) if i >= 0)
+        depth += 1 if text[end] == '{' else -1
+        end += 1
+        if depth == 0:
+            break
+    scale = lambda m: f'{m.group(1)}{float(m.group(2)) * factor:.10f}'
+    block = text[start:end].replace(f'{name}_1")', f'{name}_{factor}")', 1)
+    block = re.sub(r'((?:^|\s)\w*capacitance : )([0-9.]+)', scale, block)
+    block = re.sub(r'(\sarea : )([0-9.]+)', lambda m: f'{m.group(1)}{float(m.group(2)) * 2:.10f}', block)
+    block = re.sub(r'index_2\("([^"]+)"\)',
+                   lambda m: 'index_2("' + ', '.join(f'{float(v) * factor:.10f}' for v in m.group(1).split(',')) + '")', block)
+    return text[:end] + '\n    ' + block + text[end:]
+
+
+sized_lib = root / 'sized.lib'
+text = lib.read_text()
+for name in ('inv', 'buf', 'nand2', 'nor2', 'xor2'):
+    text = stronger(text, name)
+sized_lib.write_text(text)
+subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(sized_lib), '--emit-dir', f'lg:{root}/sized_cells', '--workdir',
+                str(root / 'sized_gensim'), '-q'], check=True, capture_output=True, timeout=20)
+(root / 'fast.sdc').write_text('create_clock -name clk -period 1.5 [get_ports clk]\n')
+
+
+def sized(tag, *extra):
+    result = root / f'{tag}.json'
+    work = root / f'W_{tag}'
+    completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
+                                f'synth.liberty={sized_lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                                '--set', f'synth.sdc={root}/fast.sdc', '--emit', f'verilog:{root}/{tag}.v', '--result-json',
+                                str(result)] + list(extra), capture_output=True, text=True, timeout=25)
+    assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
+    data = json.loads(result.read_text())
+    assert completed.returncode == 0, (tag, data.get('error'))
+    return work, data
+
+
+_, plain = sized('regional')
+assert not any('synth.tmap.size' in step for step in plain['recipe']), plain['recipe']
+work_s, data = sized('design', '--set', 'synth.timing.targets=true', '--set', 'synth.timing.max_cell_percent=100')
+step = [s for s in data['recipe'] if s.startswith('synth.tmap.size.')]
+assert len(step) == 1, data['recipe']
+moved = re.fullmatch(r'synth\.tmap\.size\.up=(\d+)\.down=(\d+)\.swap=(\d+)', step[0])
+assert moved and int(moved.group(1)) + int(moved.group(2)) > 0, step  # a smaller cell also unloads a late driver
+assert int(moved.group(3)) > 0, step  # two inputs that read the same way traded pins: the proof below covers it
+assert any(p['name'] == 'pass.tmap.size' for p in data['phases']), [p['name'] for p in data['phases']]
+before, after = plain['qor']['sta']['designs'][0], data['qor']['sta']['designs'][0]
+assert before['wns'] < 0, before['wns']  # the constraint is tight enough to select cells
+assert after['wns'] >= before['wns'] and after['tns'] > before['tns'], (before['wns'], after['wns'], before['tns'], after['tns'])
+assert re.search(r'^\s*sky130_fd_sc_hd__\w+_4\s', (root / 'design.v').read_text(), re.M)
+out = root / 'design.lec.json'
+subprocess.run([lhd, 'lec', '--impl', f'lg:{work_s}/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu', '--lib',
+                f'lg:{root}/sized_cells', '--set', 'formal.effort=proof', '--workdir', str(root / 'lec_design'),
+                '--result-json', str(out)], capture_output=True, timeout=25)
+verdict = json.loads(out.read_text())
+assert verdict.get('lec', {}).get('verdict') == 'proven-full' and not verdict['lec']['bounded'], verdict.get('lec', verdict.get('error'))
 print('lhd_tmap_native_smoke: ok')

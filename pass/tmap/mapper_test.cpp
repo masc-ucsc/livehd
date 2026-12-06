@@ -313,5 +313,44 @@ TEST(Mapper, RefusalAndBadBoundariesAreReported) {
   EXPECT_FALSE(invalid.refused);
 }
 
+TEST(Mapper, TheCoverNamesTheSubjectLiteralOfEveryCell) {
+  const auto lib = test::library_of(test::rich_library());
+  for (uint64_t seed = 1; seed <= 6; ++seed) {
+    const auto  g = random_subject(seed, 6, 40, 3, true);
+    Map_options options;
+    options.max_fanout = seed % 2 == 0 ? 2 : 0;  // with and without buffer trees
+    const auto mapped  = map(g, lib, options);
+    ASSERT_TRUE(mapped.ok) << mapped.reason;
+    ASSERT_EQ(mapped.roots.size(), mapped.netlist.cells.size());
+    std::mt19937_64 rng(seed);
+    const auto      in     = patterns(g.sources.size(), rng);
+    uint32_t        rooted = 0, bare = 0;
+    for (uint32_t c = 0; c < mapped.netlist.cells.size(); ++c) {
+      if (mapped.roots[c] == Map_result::kNoRoot) {
+        ++bare;
+        continue;
+      }
+      ++rooted;
+      // The cell's output is the subject literal, on every input.
+      auto cells      = mapped.netlist;
+      cells.outputs   = {cells.cells[c].output};
+      auto subject    = g;
+      subject.outputs = {mapped.roots[c]};
+      ASSERT_EQ(test::simulate(cells, lib.cells(), in), test::simulate(subject, in)) << "seed " << seed << " cell " << c;
+    }
+    EXPECT_GT(rooted, 0u);
+    EXPECT_GE(bare, mapped.stats.buffers);
+  }
+}
+
+TEST(Mapper, TheDigestFollowsTheStructure) {
+  const auto a = random_subject(3, 6, 40, 3, true), same = random_subject(3, 6, 40, 3, true);
+  EXPECT_EQ(digest(a), digest(same));
+  EXPECT_NE(digest(a), digest(random_subject(4, 6, 40, 3, true)));
+  auto other            = a;
+  other.outputs.back() ^= 1U;  // one output complemented
+  EXPECT_NE(digest(a), digest(other));
+}
+
 }  // namespace
 }  // namespace livehd::tmap

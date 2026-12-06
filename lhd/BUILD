@@ -267,6 +267,7 @@ cc_library(
         "//pass/satopt",
         "//pass/liberty:pass_liberty",  # gensim cell models, from LiveHD's own Liberty reader (no ABC)
         "//pass/tmap:pass_tmap",  # the `native` technology-mapping and cone providers (no ABC)
+        "//pass/tmap:design_sizer",  # whole-design sizing on the shared timing selector
         "//pass/usyn:pass_usyn",
         "//pass/domplace:domino_bundle",
         "//pass/domplace/timing:domino_liberty",
@@ -278,6 +279,7 @@ cc_library(
         "//pass/common:pass",
         "//pass/liberty:liberty_dff",
         "//pass/liberty:liberty_merge",  # a synth.liberty list as one library per corner
+        "//pass/liberty:liberty_expression",
         "//pass/liberty:liberty_slim",  # a library of gigabytes without its signoff tables
         "//pass/liberty:liberty_text",  # a gzipped Liberty for every reader (read_liberty_file)
         "//pass/specialize",

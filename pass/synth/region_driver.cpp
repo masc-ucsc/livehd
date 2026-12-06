@@ -1370,6 +1370,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         q.logic_depth  = res.row->logic_depth;
         q.crit_src     = res.row->crit_src;
         q.crit_output  = res.crit_output;
+        q.structure    = res.row->structure;
+        q.cover        = res.row->cover;
         q.div_blackbox = res.row->div_blackbox;
         q.cache        = "hit";
         q.resynth      = false;

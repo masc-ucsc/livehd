@@ -1,0 +1,65 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+// Whole-design gate sizing of a mapped hierarchy (todo 2t-tmap, step 6): the drive strength of the cells the shared
+// selector names (todo 2t-timecrit, timing::Critical_targets), judged by the native timer on the whole design.
+//
+// The pass at the end of mapping (sizer.hpp) sees one region against its own budget: a cold regional estimate. This
+// one sees the design. The mapped hierarchy is bound and timed in place with the constraints and the wire estimate
+// of the synthesis report, so a move is accepted on the slack of the real endpoints, across region boundaries.
+//
+//   Delay sweeps. Each starts from a full evaluation and a fresh selection (a snapshot belongs to one evaluation)
+//   and visits the selected cells on a violating path (Critical_target::violating) in rank order. A local estimate
+//   from the timer's arrivals, slews and loads ranks the other drive strengths of the cell; the two it expects to be
+//   fastest are tried as transient edits of the timer, and the one that gains the most total negative slack without
+//   losing worst slack (or worst slack without losing total) is kept. Before its size, the cell may trade the nets
+//   of two input pins that read the same way (a pin swap, no area) when one of them is inside the window: the
+//   estimate picks the pair, the timer judges it by the same rule. The window follows the worst path, so the
+//   next sweep sees other cells: sweeps go on while one gains 0.5% of the total negative slack or 1 ps of the worst.
+//   Area sweeps. A timed cell outside the window whose slack clears the guard band (the window fraction of the
+//   longest clock period) takes the smallest drive strength that leaves every endpoint at or below the guard where
+//   it was: no negative slack is created or made worse, and nothing moves into the window.
+//
+// A move may not put a pin it loads or drives over an electrical limit of the library. The occurrences of one
+// definition cell (a region instantiated twice) change together. Without a policy in the inputs
+// (Report_inputs::critical_targets) nothing is selected and nothing changes: there is no second selector.
+#include <cstdint>
+#include <functional>
+#include <string_view>
+
+#include "hhds/graph.hpp"
+#include "match_library.hpp"
+#include "pass/timing/report.hpp"
+
+namespace livehd::tmap {
+
+struct Design_size_options {
+  uint32_t              delay_sweeps = 12, area_sweeps = 2;  // at most
+  // Polled before each cell; false stops the pass, which keeps what it accepted.
+  std::function<bool()> admit;
+};
+
+struct Design_size_stats {
+  // The first selection: timed editable cells, those inside the window, those selected under the cell ceiling, and
+  // the selected ones on a violating path.
+  size_t   population = 0, candidates = 0, selected = 0, violating = 0;
+  size_t   sizable = 0;  // definition cells with more than one drive strength
+  uint32_t sweeps  = 0;
+  uint64_t trials  = 0;
+  // Definition cells that end larger or smaller than they started, and the cell occurrences they stand for.
+  uint32_t upsized = 0, downsized = 0;
+  uint32_t swapped       = 0;  // pin pairs of a definition cell that traded nets
+  uint64_t occurrences   = 0;
+  float    wns_before_ps = 0, tns_before_ps = 0, wns_after_ps = 0, tns_after_ps = 0;
+  double   area_before = 0, area_after = 0;
+  bool     stopped  = false;  // the admission refused
+  bool     reverted = false;  // the final evaluation was worse than the first: every cell is back to its start
+};
+
+// Size the mapped design `top` of `library` in place. `inputs` are the synthesis report's (Liberty text, constraints,
+// wire estimate, the selector policy); `cells` is the mapper's view of the same Liberty, which tells the drive
+// strengths of a cell (same function, same pins). Throws std::runtime_error when the design cannot be bound.
+Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs,
+                              const Match_library& cells, const Design_size_options& options = {});
+
+}  // namespace livehd::tmap

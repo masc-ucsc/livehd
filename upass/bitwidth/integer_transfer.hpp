@@ -31,7 +31,7 @@ inline std::optional<Bounded_integer> integer_transfer(Lnast_ntype::Lnast_ntype_
   const auto limit = livehd::kMaxIntTypeWidth;
   const auto zero = *Dlop::create_integer(0);
   const auto one = *Dlop::create_integer(1);
-  const auto bounded = [limit](const Dlop& lo, const Dlop& hi) -> std::optional<Bounded_integer> {
+  const auto bounded = [](const Dlop& lo, const Dlop& hi) -> std::optional<Bounded_integer> {
     if (!lo.is_integer() || !hi.is_integer() || lo.has_unknowns() || hi.has_unknowns()) {
       return std::nullopt;
     }

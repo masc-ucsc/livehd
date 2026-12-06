@@ -29,6 +29,9 @@ struct Port {
   uint32_t    cell = 0;
   std::string name;
   bool        input = true;
+  // An endpoint inside the design (a bit a native memory samples), checked like an output: it is not a port of the
+  // top, so it sees no external load (synth.io_load is the load of a primary output).
+  bool        internal = false;
 };
 
 struct Discrete_clock_gate {
@@ -42,7 +45,7 @@ public:
   // Building. A pin has at most one driver; a second one is reported by `diagnostics` and ignored.
   uint32_t add_cell(uint32_t type);
   uint32_t add_input_port(std::string name);
-  uint32_t add_output_port(std::string name);
+  uint32_t add_output_port(std::string name, bool internal = false);
   void     connect(uint32_t driver_pin, uint32_t sink_pin);
   void     finalize();
   // After finalize: the same cell with another type of the same interface (a resize). The pins keep their
@@ -61,6 +64,10 @@ public:
   // was on another net leaves it, and a former sink that is not listed has no net. The nets that lost a sink
   // other than the returned one are appended to `touched`. A pin is either a driver or a sink.
   uint32_t             set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks, std::vector<uint32_t>* touched);
+  // Keep the edits made so far as the netlist: the nets go back into the compact arrays (sinks in pin order) and the
+  // pins are put in dependency order again, since an edit can leave order() behind (a sink moved to a net whose
+  // driver comes later). Earlier marks are void, and no engine may be alive over the netlist.
+  void                 commit_edits();
 
   [[nodiscard]] const Cell_types& types() const { return *types_; }
   [[nodiscard]] size_t            cells() const { return cell_type_.size(); }
@@ -128,6 +135,7 @@ private:
   std::vector<Edit>                                    edit_log_;
   std::unordered_map<uint32_t, std::vector<uint32_t>> edited_;
   void set_pin_net(uint32_t pin, uint32_t net);
+  void                                                 levelize();
   void set_edited_sinks(uint32_t net, std::vector<uint32_t> sinks);
 };
 

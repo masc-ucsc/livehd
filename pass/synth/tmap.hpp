@@ -12,6 +12,8 @@
 
 namespace livehd::synth {
 
+struct Physical_record;  // physical_record.hpp
+
 struct Tmap_options {
   std::string                           library;
   uint32_t                              sharing_fanout  = 0;  // experimental; zero keeps unrestricted mapping
@@ -46,6 +48,9 @@ struct Tmap_options {
   // accepted.
   std::string                           pre              = "&dch -f -C 500";
   std::string                           cache_directory;  // internal; empty disables mapped reuse
+  // What a placement of this design measured at the roots of an earlier mapping (todo 2t-tmap, step 5). A provider
+  // that keeps a cover applies it to a region it maps whose logic is the one that was measured. Null: none.
+  std::shared_ptr<const Physical_record> physical;
   std::function<bool(std::string_view)> admission;        // optional cancellation/resource admission
 };
 

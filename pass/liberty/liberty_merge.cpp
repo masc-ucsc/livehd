@@ -17,6 +17,7 @@
 #include <string_view>
 #include <utility>
 
+#include "liberty_expression.hpp"
 #include "scanner.hpp"
 
 namespace livehd::liberty {
@@ -27,39 +28,6 @@ constexpr auto npos = std::string_view::npos;
 bool is_space(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
 bool ident_start(char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_'; }
 bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '.'; }
-
-// The index just past the comment that starts at `at`, else `at`.
-size_t comment_end(std::string_view text, size_t at) {
-  if (at + 1 >= text.size() || text[at] != '/') {
-    return at;
-  }
-  if (text[at + 1] == '*') {
-    const auto end = text.find("*/", at + 2);
-    return end == npos ? text.size() : end + 2;
-  }
-  if (text[at + 1] == '/') {
-    const auto end = text.find('\n', at + 2);
-    return end == npos ? text.size() : end;
-  }
-  return at;
-}
-
-// Past whitespace, line continuations and comments.
-size_t skip_blank(std::string_view text, size_t at) {
-  while (at < text.size()) {
-    const char c = text[at];
-    if (is_space(c)) {
-      ++at;
-    } else if (c == '\\' && at + 1 < text.size() && (text[at + 1] == '\n' || text[at + 1] == '\r')) {
-      at += 2;
-    } else if (const auto end = comment_end(text, at); end != at) {
-      at = end;
-    } else {
-      break;
-    }
-  }
-  return at;
-}
 
 // The index just past the bracket that closes the '(' or '{' at `open`.
 size_t close_of(std::string_view text, size_t open, const std::string& path) {
@@ -138,6 +106,7 @@ struct Group {
 struct Parsed {
   std::string        path, name, header, units, condition;
   std::vector<Group> groups;
+  bool               rewritten  = false;
   bool               whole_file = false;  // the only library group of its source
   size_t             cells      = 0;
 };
@@ -210,7 +179,8 @@ void parse_body(std::string_view text, size_t at, size_t end, Parsed& lib) {
       continue;
     }
     if (next < end && text[next] == ':') {  // a simple attribute: to its ';', or the end of its line
-      auto stop = next + 1;
+      const auto begin = skip_blank(text, next + 1);
+      auto stop = begin;
       while (stop < end && text[stop] != ';' && text[stop] != '\n') {
         if (text[stop] == '"') {
           const auto close = quoted_end(text, stop);
@@ -223,7 +193,7 @@ void parse_body(std::string_view text, size_t at, size_t end, Parsed& lib) {
         }
         ++stop;
       }
-      attrs[key] = unquote(text.substr(next + 1, stop - next - 1));
+      attrs[key] = unquote(text.substr(begin, stop - begin));
       at         = stop < end && text[stop] == ';' ? stop + 1 : stop;
       lib.header.append(text.substr(start, at - start));
       continue;
@@ -241,7 +211,7 @@ void parse_body(std::string_view text, size_t at, size_t end, Parsed& lib) {
     if (it != attrs.end()) {
       char*        tail   = nullptr;
       const double number = std::strtod(it->second.c_str(), &tail);
-      if (tail != it->second.c_str()) {
+      if (tail != it->second.c_str() && skip_blank(it->second, tail - it->second.c_str()) == it->second.size()) {
         value = std::format("{}", number);
         any   = true;
       }
@@ -255,9 +225,8 @@ void parse_body(std::string_view text, size_t at, size_t end, Parsed& lib) {
 }
 
 // Every library group of one source.
-void parse_source(const Liberty_source& source, std::vector<Parsed>& out) {
-  const std::string_view text  = source.text;
-  const auto             first = out.size();
+void parse_source(const Liberty_source& source, std::string_view text, bool rewritten, std::vector<Parsed>& out) {
+  const auto first = out.size();
   for (auto at = skip_blank(text, 0); at < text.size(); at = skip_blank(text, at)) {
     auto id_end = at;
     while (id_end < text.size() && ident_char(text[id_end])) {
@@ -274,8 +243,9 @@ void parse_source(const Liberty_source& source, std::vector<Parsed>& out) {
     }
     const auto end = close_of(text, brace, source.path);
     Parsed     lib;
-    lib.path = source.path;
-    lib.name = unquote(text.substr(open + 1, close - open - 2));
+    lib.rewritten = rewritten;
+    lib.path      = source.path;
+    lib.name      = unquote(text.substr(open + 1, close - open - 2));
     parse_body(text, brace + 1, end - 1, lib);
     out.push_back(std::move(lib));
     at = end;
@@ -379,7 +349,7 @@ Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& 
       corner.files.push_back(lib->path);
     }
   }
-  if (members.size() == 1 && members.front()->whole_file) {
+  if (members.size() == 1 && members.front()->whole_file && !members.front()->rewritten) {
     corner.verbatim = true;
     corner.cells    = members.front()->cells;
     for (const auto& group : members.front()->groups) {
@@ -473,9 +443,17 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
   if (sources.empty()) {
     throw std::invalid_argument("no Liberty file");
   }
-  std::vector<Parsed> libs;
+  std::vector<Parsed>     libs;
+  std::deque<std::string> rewritten;  // group string_views live until the corners are assembled
   for (const auto& source : sources) {
-    parse_source(source, libs);
+    std::optional<std::string> resolved;
+    try {
+      resolved = Liberty_expressions{}.rewrite(source.text);
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(source.path + ": " + error.what());
+    }
+    std::string_view text     = resolved ? rewritten.emplace_back(std::move(*resolved)) : source.text;
+    parse_source(source, text, resolved.has_value(), libs);
   }
   // A cell two libraries model differently at different operating conditions makes both corner-specific.
   std::vector<char> cornered(libs.size(), 0);

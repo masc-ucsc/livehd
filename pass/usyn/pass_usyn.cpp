@@ -27,6 +27,7 @@
 #include "llvm/Support/SHA256.h"
 #include "memory_module.hpp"
 #include "native_report.hpp"
+#include "physical_record.hpp"
 #include "physical_report.hpp"
 #include "physical_select.hpp"
 #include "property_types.hpp"
@@ -60,6 +61,10 @@ struct Options {
   std::string                      tmap        = "abc";
   uint64_t                         work        = 4000000000;
   uint32_t                         tmap_trials = 2;
+  // The workdir physical record (todo 2t-tmap, step 5). It is always kept up to date; a mapping reads it only with
+  // record_wires.
+  std::shared_ptr<const livehd::synth::Physical_record> record;
+  bool                                                  record_wires = false;
   // The opt-in provisional physical profile (pass/domplace). The logical
   // target stays cmos; `none` changes nothing.
   std::string                      physical    = "none";
@@ -245,6 +250,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   }
   if (!flag("drop_init", mapping.drop_init, "false")) {
     return invalid_option("drop_init", "true|false");
+  }
+  if (!flag("record_wires", options.record_wires, "false")) {
+    return invalid_option("record_wires", "true|false");
   }
   if (!flag("derived_clock", mapping.derived_clock, "true")) {
     return invalid_option("derived_clock", "true|false");
@@ -798,6 +806,10 @@ void Pass_usyn::setup() {
                        "a tmap region output reads the signal at the root of the buffer chain that leads to it, not the "
                        "chain's last buffer (synth.port_bypass); what is beyond a port is buffered by placement",
                        "false");
+  m.add_label_optional("record_wires",
+                       "INTERNAL a tmap=native region that maps again is sized with the wires the workdir physical record "
+                       "measured at its roots (todo 2t-tmap step 5). Off: the record is written and no mapping reads it",
+                       "false");
   m.add_label_optional("boundary_drive",
                        "stand-in Liberty cell driving a tmap region input without a mapped driver (empty: smallest buffer; "
                        "none: ideal driver)",
@@ -1112,6 +1124,20 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     // The alternative uses its own generation below choices, so it cannot
     // make a cold invocation look warm by reading the first trial's stores.
     options.mapping.admission     = [&](std::string_view) { return work.admission(); };
+    // What a placement of this design measured (todo 2t-tmap, step 5). The regions that map again read it only on
+    // request: the record is advice that has yet to show a gain after placement.
+    if (!options.design.cache.directory.empty()) {
+      try {
+        auto record = livehd::synth::Physical_record::load(options.design.cache.directory.string());
+        if (!record.regions.empty()) {
+          options.record = std::make_shared<const livehd::synth::Physical_record>(std::move(record));
+        }
+      } catch (const std::runtime_error&) {  // an unreadable record is no record
+      }
+    }
+    if (options.record_wires) {
+      options.mapping.physical = options.record;
+    }
     auto result                   = livehd::synth::technology_map(options.tmap, selected.design->top, options.mapping);
     if (!result.design) {
       // A memory refusal from the mapping regions (the lhd.ram_max_mb ceiling) carries the formal tools' word for it.
@@ -1188,6 +1214,33 @@ void Pass_usyn::synthesize(Eprp_var& var) {
         .msg("{}{}", refusal_prefix(resources), resources.reason)
         .emit();
     return;
+  }
+  // The covers of the selected mapping go to the workdir physical record (todo 2t-tmap, step 5): a placement of
+  // this design measures at those roots. A mapper that keeps no cover (ABC) writes nothing.
+  if (mapped && !options.design.cache.directory.empty()
+      && std::any_of(mapped->regions.begin(), mapped->regions.end(), [](const auto& q) { return !q.structure.empty(); })) {
+    const auto directory = options.design.cache.directory.string();
+    // An unreadable record was not loaded for the mapping and starts again here: it is advice, never an input a
+    // result needs.
+    auto       record    = options.record ? *options.record : livehd::synth::Physical_record{};
+    bool       changed   = false;
+    int        wired     = 0;
+    for (const auto& q : mapped->regions) {
+      wired += q.wired;
+      if (!q.structure.empty()) {
+        changed |= record.mapped(q.module, q.structure, q.cover);
+      }
+    }
+    if (wired > 0) {
+      std::print("pass.usyn: {} cell(s) mapped with the wire the workdir physical record measured\n", wired);
+    }
+    try {
+      if (changed) {
+        record.save(directory);
+      }
+    } catch (const std::runtime_error& error) {
+      livehd::diag::warn("pass.usyn", "physical-record", "io").msg("{}", error.what()).emit();
+    }
   }
   if (options.design.tune_profile == "on" && options.design.tune_validate != "structural") {
     absl::flat_hash_map<hhds::Gid, hhds::Graph*> definitions;

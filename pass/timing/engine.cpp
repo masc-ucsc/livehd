@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "engine.hpp"
+#include "window.hpp"
 
 #include <map>
 #include <algorithm>
@@ -1832,22 +1833,10 @@ void Engine::criticality_pass() {
     ++relation;
     const auto [slot, capture, budget] = key;
     const auto   corner                = slot % corners_;
-    const auto   width                 = policy.window_percent / 100;
-    const double limit                 = budget - (1 - width) * (double(budget) - std::min(0.f, family.worst));
+    const double limit                 = window_limit(budget, family.worst, policy.window_percent);
     // A scale-relative tolerance covers rounding from reassociating float path delays.
     const double tolerance             = 1e-6 * (double(budget) - std::min(0.f, family.worst));
-    const auto   score                 = [&](float slack) {
-      if (slack > limit + tolerance) {
-        return -1.f;
-      }
-      if (slack < 0) {
-        return 0.5f + 0.5f * std::clamp((slack / budget) / worst_normalized, 0.f, 1.f);
-      }
-      if (slack == 0) {
-        return 0.5f;
-      }
-      return limit > 0 ? float(0.5 * std::clamp((limit - slack) / limit, 0., 1.)) : 0.f;
-    };
+    const auto   score = [&](float slack) { return window_score(slack, budget, limit, worst_normalized, tolerance); };
     std::ranges::fill(required, inf);
     for (const auto e : family.endpoints) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -2829,6 +2818,17 @@ float Engine::tns() {
   return sum;
 }
 
+float Engine::tns_below(float limit_ps) {
+  settle();
+  double sum = 0;
+  for (const auto s : endpoint_slack_) {
+    if (s < limit_ps) {
+      sum += static_cast<double>(s) - limit_ps;
+    }
+  }
+  return static_cast<float>(sum);
+}
+
 std::vector<std::pair<uint32_t, float>> Engine::failing_endpoints(float below_ps) {
   settle();
   std::vector<std::pair<uint32_t, float>> out;
@@ -2955,11 +2955,47 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
       }
     }
   }
+  // A combinational cell that drives nothing (a new cell whose inputs are still being connected) moves behind this
+  // driver as a whole: its other inputs stay behind their own drivers and nothing reads its outputs. It takes a small
+  // part of the room, so that a chain of new cells stays before what the first of them was put before.
+  const auto move_idle_cell = [&](uint32_t sink) {
+    const auto  cell = netlist_.cell_of(sink);
+    const auto  id   = netlist_.type_of(cell);
+    const auto& type = types_.type(id);
+    if (id < 2 || type.sequential || type.latch || type.memory || type.clock_gate || type.untimed()) {
+      return false;
+    }
+    const auto            first = netlist_.first_pin(cell);
+    std::vector<uint32_t> pins, outputs;
+    for (uint32_t local = 0; local < type.pin_count; ++local) {
+      const auto pin = first + local;
+      const auto net = netlist_.net_of(pin);
+      if (netlist_.pin_type(pin).direction == Direction::input) {
+        if (pin != sink && net != no_index && key_[netlist_.driver_of(net)] >= lo) {
+          return false;  // another input would come before its own driver
+        }
+        pins.push_back(pin);
+      } else if (net != no_index && !netlist_.sinks_of(net).empty()) {
+        return false;
+      } else {
+        outputs.push_back(pin);
+      }
+    }
+    pins.insert(pins.end(), outputs.begin(), outputs.end());
+    const uint64_t step = std::min<uint64_t>(hi - lo, uint64_t{1} << 16) / (pins.size() + 1);
+    if (step < 1) {
+      return false;
+    }
+    for (size_t j = 0; j < pins.size(); ++j) {
+      key_[pins[j]] = lo + (j + 1) * step;
+    }
+    return true;
+  };
   for (const auto sink : sinks) {
     if (key_[sink] == unset_key) {
-      const auto  cell = netlist_.cell_of(sink);
-      const auto  first = netlist_.first_pin(cell);
-      const auto  count = types_.type(netlist_.type_of(cell)).pin_count;
+      const auto            cell  = netlist_.cell_of(sink);
+      const auto            first = netlist_.first_pin(cell);
+      const auto            count = types_.type(netlist_.type_of(cell)).pin_count;
       std::vector<uint32_t> unset;
       for (uint32_t local = 0; local < count; ++local) {
         if (key_[first + local] == unset_key && netlist_.pin_type(first + local).direction == Direction::input) {
@@ -2971,16 +3007,53 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
           unset.push_back(first + local);
         }
       }
-      const uint64_t step = (hi - lo) / (unset.size() + 1);
+      uint64_t from = lo;
+      uint64_t step = (hi - lo) / (unset.size() + 1);
+      if (step < 1) {
+        // No room before the nearest reader of this driver (a reader moved right behind it, or the cells added here
+        // before): the first room that is wide enough between its later readers. Any place behind the driver is a
+        // valid one for the inputs; what the new cell drives is checked when its output is connected.
+        const uint64_t        room = uint64_t{1} << 24;
+        std::vector<uint64_t> later;
+        if (const auto old_net = netlist_.net_of(driver); old_net != no_index) {
+          for (const auto reader : netlist_.sinks_of(old_net)) {
+            if (key_[reader] != unset_key && key_[reader] > lo && key_[reader] - lo < room) {
+              later.push_back(key_[reader]);
+            }
+          }
+        }
+        std::ranges::sort(later);
+        later.push_back(lo + room);
+        for (size_t g = 0; g + 1 < later.size() && step < 1; ++g) {
+          from = later[g];
+          step = (later[g + 1] - later[g]) / (unset.size() + 1);
+        }
+      }
       if (step < 1) {
         throw std::domain_error("Engine::set_net: no room in the order for a new cell");
       }
       for (size_t j = 0; j < unset.size(); ++j) {
-        key_[unset[j]] = lo + (j + 1) * step;
+        key_[unset[j]] = from + (j + 1) * step;
       }
     }
     if (key_[sink] <= lo) {
-      throw std::domain_error("Engine::set_net: a sink would come before its driver in the order");
+      // A pin that comes before its new driver moves right behind it when everything it reaches inside its cell
+      // comes later still: two inputs of one cell that trade nets, each driver being before the cell's outputs.
+      const auto cell  = netlist_.cell_of(sink);
+      const auto local = netlist_.local_of(sink);
+      uint64_t   next  = ~uint64_t{0};
+      if (!types_.type(netlist_.type_of(cell)).untimed()) {
+        for (const auto& arc : types_.arcs(netlist_.type_of(cell))) {
+          if (arc.from == local && (arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch_rise)) {
+            next = std::min(next, key_[netlist_.first_pin(cell) + arc.to]);
+          }
+        }
+      }
+      if (next > lo + 1) {
+        key_[sink] = lo + 1;
+      } else if (!move_idle_cell(sink)) {
+        throw std::domain_error("Engine::set_net: a sink would come before its driver in the order");
+      }
     }
   }
   const size_t nets_before = netlist_.nets();

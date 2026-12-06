@@ -119,6 +119,23 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       options.target = ctx.budget;
     }
   }
+  // What a placement measured on this region (the workdir physical record). In the structure it measured, every root
+  // drives the wire the placement gave it. In another structure of the region no literal names the same node: every
+  // cell drives the mean wire of the region, so two structures of one region are compared under the same wire.
+  const auto structure = std::format("{:016x}", digest(subject));
+  if (base_.physical && library_->timed()) {
+    if (const auto measured = base_.physical->regions.find(ctx.rb.module_name); measured != base_.physical->regions.end()) {
+      options.wire_default_ff = measured->second.wire_ff;
+      if (measured->second.structure == structure && !measured->second.roots.empty()) {
+        options.wire_ff.assign(2 * subject.nodes.size(), 0.0F);
+        for (const auto& root : measured->second.roots) {
+          if (root.literal < options.wire_ff.size()) {
+            options.wire_ff[root.literal] = root.wire_ff;
+          }
+        }
+      }
+    }
+  }
   if (!admitted("native-map")) {
     resume();
     return std::nullopt;
@@ -149,6 +166,9 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   q.area        = result.stats.area;
   q.gates       = static_cast<int>(result.stats.gates);
   q.logic_depth = static_cast<int>(result.stats.depth);
+  q.structure   = structure;
+  q.cover       = std::move(result.roots);
+  q.wired       = static_cast<int>(result.stats.wired);
   if (const auto worst = result.stats.worst_output;
       worst >= 0 && static_cast<size_t>(worst) < blast.po_order.size() && ctx.critical_output) {
     ctx.critical_output(blast.po_order[static_cast<size_t>(worst)].first, q);

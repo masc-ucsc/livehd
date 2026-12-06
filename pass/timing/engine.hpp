@@ -332,12 +332,16 @@ public:
   // corner ([pin][corner]). Sinks not listed keep theirs.
   void                 set_net_wire(uint32_t net, std::span<const float> cap_ff, std::span<const uint32_t> sink_pins,
                                     std::span<const float> delay_ps, std::span<const float> slew_ps);
-  // A new cell of `type` (a buffer or inverter; not a flip-flop), without connections: connect its input with
-  // set_net before its output. Returns its index.
-  uint32_t             add_cell(uint32_t type);
+  // A new combinational cell of `type` (not a flip-flop), without connections: connect its inputs with set_net, in
+  // any order, before its output. Returns its index.
+  uint32_t                add_cell(uint32_t type);
   // Make the net driven by `driver` have exactly `sinks`, with its wire (as set_net_wire, for all sinks). The
   // pins keep a valid order: a sink must come after the driver in the design's levelized order, a new cell is
-  // placed between the driver and the sinks that used to follow it; otherwise this throws std::domain_error
+  // placed between the driver and the sinks that used to follow it, and a sink that comes before the driver moves
+  // behind it when the pins it reaches inside its cell come later (two inputs of a cell that trade nets; the pin
+  // keeps that place after a rollback, which is still a valid order), a combinational cell that drives nothing yet
+  // moves behind the driver with all its pins (the inputs of a new cell, in any order); otherwise this throws
+  // std::domain_error
   // and the netlist is unchanged except for the keys of new pins (the caller rolls back, or evaluates from scratch).
   // Returns the net.
   uint32_t             set_net(uint32_t driver, std::span<const uint32_t> sinks, std::span<const float> cap_ff,
@@ -348,6 +352,9 @@ public:
   void                 settle();
   [[nodiscard]] float  wns();  // worst endpoint slack over the setup corners, +inf without endpoints
   [[nodiscard]] float  tns();  // sum of the negative endpoint slacks
+  // The same sum against a limit: how far the endpoints at or below `limit_ps` of slack are below it, as a negative
+  // total (tns() is tns_below(0)). An edit that leaves it unchanged moved no endpoint to or further below the limit.
+  [[nodiscard]] float     tns_below(float limit_ps);
   [[nodiscard]] float  settled_slack(uint32_t pin) {
     settle();
     return slack(pin);

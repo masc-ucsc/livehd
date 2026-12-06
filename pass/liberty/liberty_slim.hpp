@@ -21,19 +21,20 @@ namespace livehd::liberty {
 
 // Bump when the set of dropped groups or the text written changes: a kept copy
 // made by an older writer is then not taken for this one's.
-inline constexpr int kSlimVersion = 1;
+inline constexpr int kSlimVersion = 2;
 
 // True for the name of a group the slim copy leaves out, wherever it is nested.
 bool slim_drops(std::string_view keyword);
 
 struct Slim_stats {
-  uint64_t bytes_in       = 0;  // of text (a .gz library decompressed)
-  uint64_t bytes_out      = 0;
-  uint64_t groups_dropped = 0;  // outermost dropped groups
+  bool     expressions_resolved = false;
+  uint64_t bytes_in             = 0;  // of text (a .gz library decompressed)
+  uint64_t bytes_out            = 0;
+  uint64_t groups_dropped       = 0;  // outermost dropped groups
 };
 
 // Write the slim copy of the Liberty file `path` (a `.gz` one decompressed) to
-// `out`. False, with the reason in `why`, when the file cannot be read to its
+// `out` (nullptr only collects stats). False, with the reason in `why`, when the file cannot be read to its
 // end, when it ends inside a group, a string or a comment (a truncated library
 // is left to its readers as it is), or when `out` cannot be written.
 bool write_slim(const std::string& path, std::FILE* out, Slim_stats* stats = nullptr, std::string* why = nullptr);

@@ -117,6 +117,9 @@ void Sizer::order() {
 
 void Sizer::loads() {
   std::fill(load_.begin(), load_.end(), 0.0);
+  for (size_t c = 0; c < opt_.wire_ff.size() && c < net_.cells.size(); ++c) {
+    load_[net_.cells[c].output] += opt_.wire_ff[c];
+  }
   for (const auto& cell : net_.cells) {
     for (uint32_t p = 0; p < cell.fanins.size(); ++p) {
       if (const auto s = cell.fanins[p]; s != Cells::kNone) {

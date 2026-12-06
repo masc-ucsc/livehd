@@ -209,6 +209,7 @@ studied for ideas, without using their code, are under <a href="#tools-inspirati
 <p class="note">Tools we studied or compared against. Their code is not part of LiveHD.</p>
 <ul class="tools">
 <li><a href="https://github.com/The-OpenROAD-Project/OpenSTA">OpenSTA</a> — Elmore plus ramp-driver timing conventions for the native timer.</li>
+<li>The Synopsys <a href="https://zao111222333.github.io/liberty-db/2020.09/reference_manual.pdf">Liberty Reference Manual</a> and <a href="https://github.com/eclufsc/libertyParser/blob/master/src/liberty_parser.y">Liberty parser grammar</a> describe the voltage-level variables, assignments and arithmetic used in <code>pass/liberty</code>.</li>
 <li><a href="https://github.com/The-OpenROAD-Project/OpenSTA">OpenSTA</a> <code>read_liberty</code> and the OpenROAD-flow-scripts Liberty merge — a <code>synth.liberty</code> list is read in order with the first model of a cell kept (<code>pass/liberty/liberty_merge.cpp</code>); the <code>@FILE</code> options file follows GCC and Clang response files.</li>
 <li><a href="https://llvm.org/docs/CommandGuide/opt.html">LLVM</a> <code>-time-passes</code> / Clang <code>-ftime-trace</code> and the Chrome trace-event format read by the <a href="https://ui.perfetto.dev">Perfetto UI</a> — <code>lhd --bench</code> records time, memory and busy threads per phase (<code>core/bench.cpp</code>).</li>
 <li><a href="https://github.com/The-OpenROAD-Project/OpenROAD">OpenROAD</a> gpl/rsz/mpl/pdngen — density grids, slack weighting, repair order and macro thresholds in the native placer.</li>

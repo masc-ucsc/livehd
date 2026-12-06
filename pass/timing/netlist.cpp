@@ -25,9 +25,9 @@ uint32_t Netlist::add_input_port(std::string name) {
   return cell;
 }
 
-uint32_t Netlist::add_output_port(std::string name) {
+uint32_t Netlist::add_output_port(std::string name, bool internal) {
   const auto cell = add_cell(Cell_types::output_port_type);
-  ports_.push_back({cell, std::move(name), false});
+  ports_.push_back({cell, std::move(name), false, internal});
   return cell;
 }
 
@@ -305,6 +305,15 @@ void Netlist::finalize() {
     diagnostics_.push_back(std::format("{} cells (latches, memories, clock gates) are not timed", untimed_cells_));
   }
 
+  levelize();
+  if (!loop_pins_.empty()) {
+    diagnostics_.push_back(
+        std::format("{} combinational loops were cut, at one pin each: the timing through them is approximate", loop_pins_.size()));
+  }
+}
+
+void Netlist::levelize() {
+  const size_t          pin_count  = pins();
   // Levelization (Kahn): the edges are net edges (driver -> sink) and the delay arcs inside a cell. The arcs of a cell
   // the engine does not time (above) are no edges: the engine never propagates through it (its pins keep their seed),
   // so a latch-based register file is no combinational loop, and no cut through it can move with the cell order.
@@ -387,10 +396,27 @@ void Netlist::finalize() {
       }
     }
   }
-  if (!loop_pins_.empty()) {
-    diagnostics_.push_back(
-        std::format("{} combinational loops were cut, at one pin each: the timing through them is approximate", loop_pins_.size()));
+}
+
+void Netlist::commit_edits() {
+  if (edit_log_.empty()) {
+    return;
   }
+  std::vector<uint32_t> start, sinks;
+  start.reserve(net_driver_.size() + 1);
+  sinks.reserve(net_sinks_.size());
+  for (uint32_t net = 0; net < net_driver_.size(); ++net) {
+    start.push_back(static_cast<uint32_t>(sinks.size()));
+    const auto of = sinks_of(net);
+    sinks.insert(sinks.end(), of.begin(), of.end());
+    std::sort(sinks.begin() + start.back(), sinks.end());
+  }
+  start.push_back(static_cast<uint32_t>(sinks.size()));
+  net_sink_start_ = std::move(start);
+  net_sinks_      = std::move(sinks);
+  edited_.clear();
+  edit_log_.clear();
+  levelize();
 }
 
 size_t Netlist::bytes() const {

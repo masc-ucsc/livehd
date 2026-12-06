@@ -74,6 +74,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.drop_init          = request.drop_init;
   options.derived_clock      = request.derived_clock;
   options.reg_margin         = request.reg_margin;
+  options.physical           = request.physical;
   // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
   // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.
   options.region_hook_recipe = std::format("native-tmap-v1/sharing-{}/{}{}{}{}{}",
@@ -247,6 +248,12 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
           "native",
           [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
             return map_cut(logic, boundary, liberty, {12, 8, 128, false, "placed_critical_cone"});
+          })
+      // The same cone with the area recovery of ordinary mapping: the candidate that fits when the design may not grow.
+      && synth::register_cone_provider(
+          "native.area",
+          [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
+            return map_cut(logic, boundary, liberty, {12, 8, 128, true, "placed_cone_area"});
           })
       && synth::register_cone_provider(
           "native.color",

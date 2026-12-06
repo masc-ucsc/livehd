@@ -15,8 +15,19 @@ filegroup(
         "engine.hpp",
         "physical_rank.cpp",
         "physical_rank.hpp",
+        "window.hpp",
     ],
     visibility = ["//lhd:__pkg__"],
+)
+
+# The window rule of todo/livehd/2t-timecrit.html as two pure functions, for the selector and for any client that
+# keeps raw slacks. Header only, no dependency.
+cc_library(
+    name = "window",
+    hdrs = ["window.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
 )
 
 # The fast timing engine (todo/livehd/2q-fasttimer.html): Liberty corners as pooled tables, a numeric
@@ -43,7 +54,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = ["//pass/liberty:timing_model", "//pass/liberty:clock_function"],
+    deps = [":window", "//pass/liberty:timing_model", "//pass/liberty:clock_function"],
 )
 
 # The constraint reader also feeds pass.opentimer, whose reuse cache is salted by these sources.

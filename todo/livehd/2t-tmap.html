@@ -370,18 +370,21 @@ broken before this change by an unconditional <code>pass/abc/abc_salt.hpp</code>
 <tr><td>picorv32</td><td>native</td><td>6,495</td><td>685.9</td><td>738</td><td>+250</td><td>143</td></tr>
 <tr><td>picorv32</td><td>abc</td><td>4,939</td><td>534.8</td><td>801</td><td>+190</td><td>1,008</td></tr>
 <tr><td>picorv32</td><td>abc, <code>tmap_pre=</code></td><td>6,228</td><td>666.4</td><td>638</td><td>+347</td><td>510</td></tr>
-<tr><td>ibex</td><td>native</td><td>16,057</td><td>1,678.8</td><td>1,427</td><td>&minus;575</td><td>422</td></tr>
-<tr><td>ibex</td><td>abc</td><td>12,564</td><td>1,290.1</td><td>1,521</td><td>&minus;721</td><td>3,602</td></tr>
-<tr><td>ibex</td><td>abc, <code>tmap_pre=</code></td><td>15,632</td><td>1,636.2</td><td>1,791</td><td>&minus;991</td><td>1,221</td></tr>
-<tr><td>dino</td><td>native</td><td>17,100</td><td>1,685.2</td><td>1,710</td><td>&minus;724</td><td>392</td></tr>
-<tr><td>dino</td><td>abc</td><td>15,093</td><td>1,477.8</td><td>2,127</td><td>&minus;1,139</td><td>1,970</td></tr>
-<tr><td>dino</td><td>abc, <code>tmap_pre=</code></td><td>17,315</td><td>1,665.2</td><td>1,859</td><td>&minus;873</td><td>1,414</td></tr>
-<tr><td>minion</td><td>native</td><td>237,490</td><td>24,226.3</td><td>2,342</td><td>&minus;1,542</td><td>6,778</td></tr>
-<tr><td>minion</td><td>abc</td><td>184,744</td><td>18,951.0</td><td>2,724</td><td>&minus;1,924</td><td>35,864</td></tr>
+<tr><td>ibex</td><td>native</td><td>16,057</td><td>1,678.8</td><td>1,427</td><td>&minus;555</td><td>422</td></tr>
+<tr><td>ibex</td><td>abc</td><td>12,564</td><td>1,290.1</td><td>1,508</td><td>&minus;692</td><td>3,602</td></tr>
+<tr><td>ibex</td><td>abc, <code>tmap_pre=</code></td><td>15,632</td><td>1,636.2</td><td>1,790</td><td>&minus;962</td><td>1,221</td></tr>
+<tr><td>dino</td><td>native</td><td>17,100</td><td>1,685.2</td><td>789</td><td>+197</td><td>392</td></tr>
+<tr><td>dino</td><td>abc</td><td>15,093</td><td>1,477.8</td><td>1,118</td><td>&minus;130</td><td>1,970</td></tr>
+<tr><td>dino</td><td>abc, <code>tmap_pre=</code></td><td>17,315</td><td>1,665.2</td><td>893</td><td>+93</td><td>1,414</td></tr>
+<tr><td>minion</td><td>native</td><td>237,490</td><td>24,226.3</td><td>1,556</td><td>&minus;728</td><td>6,778</td></tr>
+<tr><td>minion</td><td>abc</td><td>184,744</td><td>18,951.0</td><td>1,636</td><td>&minus;648</td><td>35,864</td></tr>
 </table>
 <ul>
-<li>Against the default ABC provider the native cover is 6 to 20% faster, 14 to 30% larger, and maps 5 to 9 times
+<li>Against the default ABC provider the native cover is 5 to 29% faster, 14 to 30% larger, and maps 5 to 9 times
 faster.</li>
+<li>The timing columns of ibex, dino and minion were measured again on 2026-12-05, after the timer stopped charging
+<code>synth.io_load</code> to the bits a native memory samples (<a href="#step6-design">design-level sizing</a>,
+last bullets). Before that fix dino read 1,710 ps (native) and 2,127 ps (abc): one net into 33 register-file bits.</li>
 <li>Against ABC without <code>&amp;dch</code> (<code>tmap_pre=</code>) the area is within 3%. Most of the area gap is
 the structural choices of step 4. This moves step 4 up in value: it is the step that closes the area gap.</li>
 <li>Tried and not kept: more cuts (24 per node: +0.9% area), and letting the area rounds give back 3 to 10% of the
@@ -403,40 +406,135 @@ its structure. It is on with <code>pass.usyn.tmap=native</code>, which is itself
 <tr><th>Design</th><th>Native</th><th>Area</th><th>Worst path (ps)</th><th>WNS (ps)</th><th>TNS (ps)</th><th>Mapping (ms)</th></tr>
 <tr><td>picorv32</td><td>not sized</td><td>685.9</td><td>738</td><td>+250</td><td>0</td><td>143</td></tr>
 <tr><td>picorv32</td><td>sized</td><td>702.7</td><td>660</td><td>+326</td><td>0</td><td>184</td></tr>
-<tr><td>ibex</td><td>not sized</td><td>1,678.8</td><td>1,427</td><td>&minus;575</td><td>&minus;212,091</td><td>422</td></tr>
-<tr><td>ibex</td><td>sized</td><td>1,721.9</td><td>1,342</td><td>&minus;491</td><td>&minus;141,494</td><td>556</td></tr>
-<tr><td>dino</td><td>not sized</td><td>1,685.2</td><td>1,710</td><td>&minus;724</td><td>&minus;1,320,710</td><td>392</td></tr>
-<tr><td>dino</td><td>sized</td><td>1,711.0</td><td>1,703</td><td>&minus;717</td><td>&minus;1,202,568</td><td>492</td></tr>
-<tr><td>minion</td><td>not sized</td><td>24,226.3</td><td>2,342</td><td>&minus;1,542</td><td>&mdash;</td><td>6,778</td></tr>
-<tr><td>minion</td><td>sized</td><td>24,893.1</td><td>2,004</td><td>&minus;1,156</td><td>&minus;6,043,640</td><td>8,565</td></tr>
+<tr><td>ibex</td><td>not sized</td><td>1,678.8</td><td>1,427</td><td>&minus;555</td><td>&minus;211,101</td><td>422</td></tr>
+<tr><td>ibex</td><td>sized</td><td>1,721.9</td><td>1,342</td><td>&minus;471</td><td>&minus;140,545</td><td>556</td></tr>
+<tr><td>dino</td><td>not sized</td><td>1,685.2</td><td>789</td><td>+197</td><td>0</td><td>392</td></tr>
+<tr><td>dino</td><td>sized</td><td>1,711.0</td><td>707</td><td>+281</td><td>0</td><td>492</td></tr>
+<tr><td>minion</td><td>not sized</td><td>24,226.3</td><td>1,556</td><td>&minus;728</td><td>&minus;3,670,478</td><td>6,778</td></tr>
+<tr><td>minion</td><td>sized</td><td>24,893.1</td><td>1,463</td><td>&minus;608</td><td>&minus;2,743,200</td><td>8,565</td></tr>
 </table>
 <ul>
-<li>Same setup as the table of step 1. Sizing buys 0.4 to 14% of the worst path for 1.5 to 2.8% of the area. Against
-the default ABC provider (which sizes) the native netlist is now 12 to 26% faster and 16 to 34% larger, and maps 4 to
-6.5 times faster.</li>
+<li>Same setup as the table of step 1; the timing columns were measured again after the memory-endpoint fix
+(<a href="#step6-design">below</a>). Sizing buys 6 to 11% of the worst path for 1.5 to 2.8% of the area. Against the
+default ABC provider (which sizes; 801, 1,508, 1,118 and 1,636 ps) the native netlist is now 11 to 37% faster and 16
+to 34% larger, and maps 4 to 6.5 times faster.</li>
 <li>Pin swap is a net gain in the region timer on every design (dino critical region: 627 to 619 ps; ibex: 1,120 to
-1,074 ps). On the worst path of the design it gains on ibex (1,381 to 1,342 ps) and loses on dino (1,646 to 1,703 ps;
-TNS equal).</li>
+1,074 ps). On the worst path of the design it gained on ibex (1,381 to 1,342 ps) and lost on dino (1,646 to 1,703 ps;
+TNS equal). The dino pair was measured before the memory-endpoint fix, when one phantom load set its worst path; it
+was not measured again.</li>
 <li>Tried and not kept: timing the rise and the fall of every signal apart in the region timer and the sizing,
 instead of the worst table of an arc. Under 1% better on picorv32, ibex and dino (654, 1,340, 1,699 ps), 10% worse on
 minion (2,215 ps; TNS &minus;7.67 against &minus;6.04 &micro;s), and pin swap still lost on dino. Against the design STA
-of the dino ALU (376 ps) it read 356 ps: as far off as the worst table, on the other side.</li>
+of the dino ALU (376 ps) it read 356 ps: as far off as the worst table, on the other side. (Design numbers from
+before the memory-endpoint fix.)</li>
 <li><strong>What limits it: sizing is per region.</strong> A region is sized with its inputs arriving at 0 and its
 outputs required at the region budget, and a region input is charged for a larger pin as if an inverter drove it.
-On minion one region holds 184,928 of the 237,490 cells and reads 1,137 ps against a budget of 341 ps, and the
-worst path of the design (2,004 ps) starts with 818 ps of clock-to-Q on one register output
-(<code>u_frontend.id_inst_thread_id_o</code>) that is overloaded across regions. Neither a region timer nor region
-buffer trees see that load. It needs the design-level walk this step asks for
-(<code>pass/timing</code> before every sweep, through <code>Region_backend::refine</code>, on the cells
-<a href="2t-timecrit.html">2t-timecrit</a> selects) and the high-fanout hand-off of T25.</li>
+On minion one region holds 184,928 of the 237,490 cells and reads 1,137 ps against a budget of 341 ps. The
+design-level walk this step asks for is the next paragraph. (An earlier version of this bullet blamed 818 ps of
+clock-to-Q on a register output of minion overloaded across regions: that load was the timer's, see below.)</li>
 <li><code>lhd lec</code> at <code>formal.effort=proof</code> proves the dino ALU and control mapped and sized under
 <code>synth.delay=100</code> (967 of the 3,587 ALU cells are then x2 or larger).</li>
+</ul>
+<p id="step6-design"><strong>Landed of step 6: design-level sizing on <code>Critical_targets</code> (2026-12-05, not
+committed).</strong> <code>pass/tmap/design_sizer.{hpp,cpp}</code> (<code>size_design</code>), the native mapper's
+consumer of <a href="2t-timecrit.html#consumers">2t-timecrit</a>. It runs in <code>lhd synth</code> after the native
+mapping (phase <code>pass.tmap.size</code>, recipe step <code>synth.tmap.size.up=N.down=M.swap=K</code>) when
+<code>synth.timing.targets=true</code>; with the gate off nothing changes. No option was added: the two
+<code>synth.timing.*</code> percentages are the only knobs.</p>
+<ul>
+<li><strong>Timing.</strong> The mapped hierarchy is timed in place by <code>pass/timing</code> with the SDC and the
+synthesis wire estimate, exactly as the timing report times it (<code>Synth_timing</code> in
+<code>pass/timing/report.hpp</code>, which <code>report_json</code> now uses too). Every sweep starts from a full
+evaluation and a fresh <code>select_critical_targets</code>.</li>
+<li><strong>Delay sweeps.</strong> Only <code>violating()</code> targets, in rank order. A target is found by its
+definition node, the value the snapshot carries. A local estimate from the timer's arrivals, slews and loads ranks
+the other drive strengths of the cell; the two it expects to be fastest are tried as transient edits of the timer
+(<code>Engine::resize_cell</code>, <code>rollback</code>), and one is kept when it gains TNS without losing WNS, or
+the reverse. WNS counts while it is negative, so the smallest size that meets the path wins.</li>
+<li><strong>Pin swap (2026-12-05).</strong> Before its size, a target may trade the nets of two input pins that read
+the same way (the cell function is unchanged with the two exchanged), when one of them is inside the window: the pin
+score of the selection (<code>targets.pin_score(sink)</code>; this numeric client reads the same value as
+<code>Engine::criticality(pin)</code>). The estimate picks the pair, the timer judges the trade by the rule of a size
+(<code>Engine::set_net</code> twice, <code>rollback</code>), and it costs no area. In the graph the two drivers change
+sink pins on the definition cell. The timer could not do this edit before: see timer fix 3.</li>
+<li><strong>Area sweeps (2).</strong> A timed cell outside the window (<code>Engine::cell_criticality</code> score
+below 0) with slack beyond the guard band (<code>window_percent</code> of the longest clock period) takes its
+smallest drive strength that leaves the endpoint slack below the guard where it was
+(<code>Engine::tns_below</code>, new). This is the hard <code>LWNS</code> rule: no negative slack is created or
+made worse, and nothing moves into the window.</li>
+<li><strong>Hierarchy.</strong> The occurrences of one cell of a module instantiated several times change together
+and are judged on all of them. A cell keeps its node and connections; its type and its
+<code>g&lt;n&gt;_&lt;cell&gt;</code> name change. A final evaluation undoes the whole pass if it lost.</li>
+<li><strong>Differs from the step text in two points.</strong> (1) It is a step of <code>lhd synth</code>, not
+<code>Region_backend::refine</code>: the SDC and the wire estimate are there, and the provider has neither
+(<code>refine</code> still returns 0). The mapped-region cache keeps the bodies as mapped and the step runs on every
+synthesis. (2) The delay sweeps are not three: they go on while one gains 0.5% of TNS or 1 ps of WNS, up to 12,
+because the window follows the worst path and every sweep sees other cells. Measured on dino while one phantom load
+(below) left it 717 ps short: &minus;594, &minus;550, &minus;527, &minus;499, &minus;167, &minus;154, &minus;153,
+&minus;153 ps of WNS after sweeps 1 to 8. ibex and minion stop on their own after 3 or 4.</li>
+</ul>
+<table>
+<thead><tr><th>Design</th><th>Design sizing</th><th>Area (all cells)</th><th>Worst path (ps)</th><th>WNS (ps)</th><th>TNS (ps)</th><th>Cells up / down / pin swaps</th><th>Time (ms)</th></tr></thead>
+<tbody>
+<tr><td>picorv32</td><td>off</td><td>880.7</td><td>660</td><td>+326</td><td>0</td><td></td><td></td></tr>
+<tr><td>picorv32</td><td>on</td><td>864.0</td><td>738</td><td>+250</td><td>0</td><td>0 / 402 / 0</td><td>413</td></tr>
+<tr><td>ibex</td><td>off</td><td>2,336.8</td><td>1,342</td><td>&minus;471</td><td>&minus;140,545</td><td></td><td></td></tr>
+<tr><td>ibex</td><td>sizes only</td><td>2,331.0</td><td>1,214</td><td>&minus;364</td><td>&minus;71,839</td><td>56 / 422</td><td>2,582</td></tr>
+<tr><td>ibex</td><td>on</td><td>2,332.3</td><td>1,179</td><td>&minus;330</td><td>&minus;46,417</td><td>81 / 427 / 118</td><td>4,888</td></tr>
+<tr><td>dino</td><td>off</td><td>2,171.4</td><td>707</td><td>+281</td><td>0</td><td></td><td></td></tr>
+<tr><td>dino</td><td>on</td><td>2,145.5</td><td>778</td><td>+208</td><td>0</td><td>0 / 1,252 / 0</td><td>807</td></tr>
+<tr><td>minion</td><td>off</td><td>59,713.6</td><td>1,463</td><td>&minus;608</td><td>&minus;2,743,200</td><td></td><td></td></tr>
+<tr><td>minion</td><td>sizes only</td><td>59,083.5</td><td>1,375</td><td>&minus;493</td><td>&minus;2,050,651</td><td>851 / 12,012</td><td>34,855</td></tr>
+<tr><td>minion</td><td>on</td><td>59,080.9</td><td>1,362</td><td>&minus;484</td><td>&minus;1,985,080</td><td>850 / 12,015 / 1,333</td><td>48,869</td></tr>
+</tbody>
+</table>
+<ul>
+<li>Same setup as the tables above (asap7 RVT FF, the lhdsuite SDC, no placement), <code>synth.timing.targets</code>
+off and on, after the timer fixes below; <q>sizes only</q> is the pass before it traded pins. ibex and minion miss
+their clock: 12.1% and 6.9% off the worst path, 67% and 28% off TNS, for 0.2% and 1.1% less area. The pin swap alone
+is 35 ps and a third of the remaining TNS on ibex, 13 ps and 3% on minion. picorv32 and dino meet theirs: nothing is selected, and the cells with
+slack beyond the guard band give it back for 1.9% and 1.2% of the area (all the region sizing had added on those
+two: the same areas come out of the mapper with the region sizing off).</li>
+<li>With the region sizing off and design sizing on (sizes only), ibex ends at 1,253 ps (&minus;403 ps, TNS &minus;88,658) and 1.3%
+less area than with both. The region pass is still worth its 40 to 1,800 ms, as a start.</li>
+<li>Cost: under 2 ms per timer trial on minion (27,963 trials in 49 s, against 85 s of
+<code>pass.usyn</code>; 18,706 in 35 s before the pin swap). The local estimate keeps it there: trying every size of every selected cell on the timer
+took minutes.</li>
+<li><strong>Timer fix 1: a bit a native memory samples is not a primary output.</strong> The binder turns every such bit
+into an endpoint (<code>regs:in_3[2]</code>), and the constraint completion gave each one <code>synth.io_load</code>
+(16 inverter inputs, 10.9 fF on asap7), the load the option defines for <q>every primary output of
+<code>--top</code></q>. One net of dino read 33 register-file bits and carried 364 fF; one register of minion read
+77 bits of one memory and carried 851 fF, which was the <q>818 ps of clock-to-Q</q> above. Such an endpoint is now marked
+(<code>Port::internal</code>) and sees no external load. Effect on the native netlist, design sizing off: dino 1,703
+to 707 ps (WNS &minus;717 to +281), minion 2,004 to 1,463 ps (&minus;1,156 to &minus;608), ibex WNS &minus;491 to
+&minus;471, picorv32 unchanged. It applies to every flow that times a native memory, ABC provider and placement
+included (dino abc: 2,127 to 1,118 ps). <strong>For the owner to confirm</strong>: the pin capacitance of the memory
+itself is now 0, not a library pin; before, it was 16 pins.</li>
+<li><strong>Timer fix 2: one name, one cell.</strong> The hierarchical binding named the gates of two unnamed region
+wrappers alike (<code>g1_INVx1</code> twice), so a lookup by name reached the wrong cell. A first version of the
+sizer that went through names lost 44 ps on ibex and 160 ps on minion to it. <code>bind_hier</code> now keeps the
+wrapper scope on shared names, as a flattened copy does. See <a href="2t-timecrit.html#api">2t-timecrit</a>.</li>
+<li><strong>Timer fix 3: two inputs of a cell can trade nets.</strong> The timer's order puts a sink right behind
+its own driver, so the other input of the cell can come before the net it would join, and
+<code>Engine::set_net</code> refused the trade (the first test did: a port's sink came before an inverter's output).
+It now moves such a pin behind its new driver when everything the pin reaches inside its cell comes later still, and
+<code>Netlist::commit_edits</code> (new, called by <code>Synth_timing::evaluate</code>) puts the pins of a netlist
+with kept edits in dependency order again for the next engine. Test:
+<code>FastEngineEdits.TwoInputsOfACellTradeNets</code>.</li>
+<li><strong>What limits it now: depth.</strong> No stage of the worst paths is overloaded any more: minion's is 70
+cells for 1,362 ps and ibex's 64 cells for 1,179 ps (the two registers included), 18 to 20 ps a cell. A larger cell does not shorten them. That
+is the cover (the delay-oriented structure of steps 4 and 7), not sizing and not T25.</li>
+<li>Tests: <code>//pass/tmap:design_sizer_test</code>, and case E of <code>//lhd/tests:lhd_tmap_native_smoke</code>
+(sized ALU proven <code>proven-full</code> by <code>lhd lec</code>). By hand: the dino ALU (3,587 cells) is
+<code>proven-full</code> at <code>formal.effort=proof</code> after design sizing under a 100 ps clock (14 cells up,
+54 pin swaps) and under a 700 ps clock (163 cells down; measured before the pin swap, which moves nothing on a met
+clock). <code>bazel test -c opt --config=all //...</code>: 4,452 tests pass; the
+<code>--define=livehd_abc=false</code> binary sizes dino to the same result.</li>
 </ul>
 <p><strong>Not landed of step 6.</strong> The 1-to-1 cut and cell remap with MFFC sub-covers, inverter absorption
 and exposure, gate cloning, the phase-adjacent levelization (the sweeps walk the cell netlist in topological order,
 which is enough for moves that keep the structure), the <code>virtual_buffer_trees</code> load cap (T25), wire RC
-from positions, and whole-design re-sizing against the exact boundary (<code>Region_backend::refine</code> still
-returns 0: sizing is per region against the region budget).</p>
+from positions, and design sizing through <code>Region_backend::refine</code> (see above).</p>
 <p><strong>Step 3: tried, not landed.</strong> A first load term in the cover rounds (pin delay plus a per-pin
 load slope times the load expected from the node's fanout in the subject graph, one tier, no calibrated weights) was
 measured and removed: picorv32 gained 4% of delay for 0.6% of area at half weight, but ibex and dino lost on both
@@ -569,6 +667,108 @@ step 3 model anchored by its recorded port positions.</li>
 per-root physical shard replaces the scalar wire-load table for native <code>tmap</code>.</li>
 </ul>
 
+<h4 id="step5-status">Step 5 status (2026-12-05, not committed)</h4>
+<p><strong>Landed: the record, and a first reader that is off by default.</strong> A placed run with <code>pass.usyn.tmap=native</code>, the
+fast timing engine and a user workdir keeps what the placement measured in
+<code>&lt;workdir&gt;/usyn_cache/physical_record.json</code>
+(<a href="../../pass/synth/physical_record.hpp">physical_record.hpp</a>). No default changed. One internal label was
+added, <code>pass.usyn.record_wires</code> (default false): without it the record is written and no mapping reads
+it.</p>
+<ul>
+<li><strong>Identity.</strong> The mapper reports, per cell, the subject literal the cell realizes, and a digest of the
+subject graph. Both travel in the region QoR row and in the mapped-region cache row, so a cache hit reports the cover
+of the body it reuses. A root is named by region module, digest and literal, not by cell: a new cover of the same
+structure keeps its measurements. <code>pass.usyn</code> writes the covers of the mapping it selected.</li>
+<li><strong>Measure.</strong> After the final placement <code>lhd synth</code> times the placed design once (phase
+<code>pass.tmap.record</code>) and records per root: position, output load, output slew, raw setup slack with the
+period of its relation, driven net length and wire capacitance. Of the instances of a region the one with the least
+slack is kept. Port bits get the position of their cell (outputs) or of their outside driver (inputs). One row per
+timing relation holds period and worst slack. Placed cells are joined to region cells through the hierarchy of the
+mapped design, as the ABC IO flow does; a cell the placement added is never read as a region cell.</li>
+<li><strong>No stored selection.</strong> The record holds slack only.
+<code>Physical_record::score(root, window_percent)</code> applies the window rule of
+<a href="2t-timecrit.html#window">2t-timecrit</a> at every use; a unit test reads one record under three windows.</li>
+<li><strong>Reader</strong> (only with <code>pass.usyn.record_wires=true</code>; see the findings for why it is off).
+When a region maps again in the structure the placement measured, each root's measured
+wire capacitance loads the cell that realizes that literal, in the region sizing and the region timing. In another
+structure of the same region every cell drives the mean wire of the region instead. This matters because
+<code>pass.usyn</code> compares two mappings of a design (incumbent and choices) by mapped cost: with wire on one
+side only, the measured mapping lost the comparison for that reason alone (found on the smoke test, fixed).</li>
+<li><strong>Registers and split nets.</strong> A register of a region body is recorded by its name with the wire it
+drives. When the placement split a net with repair buffers, the cell that drove it keeps two lengths: the net its
+output pin sees now (<code>net_um</code>, <code>wire_ff</code>) and the wire down to the cells it feeds
+(<code>tree_um</code>). A register is told from a cell of the cover by its cell type. A port bit keeps its boundary
+time as the timer gave it: the arrival at the pin an input enters by, the required time at the cell that drives an
+output, with slack and period. Nothing reads the port times yet (see the findings below).</li>
+<li><strong>One window rule.</strong> <code>timing::window_limit</code> and <code>timing::window_score</code>
+(<a href="../../pass/timing/window.hpp">pass/timing/window.hpp</a>, no dependency) are what
+<code>Engine::criticality_pass</code> and <code>Physical_record::score</code> both call. Nothing reads the recorded
+score yet.</li>
+</ul>
+<p><strong>Not landed.</strong> The record is written after the final placement only, not after the floorplan and
+macro stages, and is not snapshotted in the flow-step entries. The cover rounds read no position: no Elmore wire from
+position, no wirelength round, no RUDY round. Nothing maps a region again within a run
+(<code>synth.place.io_resynth</code> is not connected), so even with the label the region sizing reads the record only
+when the mapped cache misses on a region: a new binary, another mapper option, a cleared cache. A changed region does not use its
+recorded ports. The timing identity is the string <code>fast</code>, not a salt of <code>pass/timing</code>. Port bits
+behind a register or a memory of the region are not found (picorv32: 971 of 1,639 are). No unplaced timing reads the
+record: the scalar wire-load table is not replaced, and no mapping reads the port times (see the findings below).</p>
+<p><strong>A plain rerun.</strong> With the source and options unchanged, <code>lhd synth</code> restores the completed
+physical generation (<code>physical_cache</code>, keyed by the compiled design, not by the mapped netlist) and the
+record stays byte for byte. The record therefore changes a result only on the first placement after a region maps
+again.</p>
+<p><strong>Measured.</strong> Vehicle: picorv32 placed with the full sky130hd library and LEF of OpenROAD-flow-scripts,
+<code>synth.timing.targets=true</code>, utilization 0.30, a 5 ns clock so that it violates: 11 k placed cells, 54
+regions of 64 instances, 8,456 roots, 1,601 registers, about 1,080 of 1,662 port bits (1,052 on a timed path), harvest
+65 ms, 45 s a run. A run in a fresh workdir repeats to the digit, so the noise is taken from eight placement seeds
+(<code>synth.place.gp_seed</code> 0, 2 to 8). Each pair is a cold run and a run in a fresh workdir that holds only the
+record of that cold run.</p>
+<table>
+<tr><th>5 ns, mean of 8 seeds</th><th>WNS (ns)</th><th>TNS (ns)</th><th>HPWL (mm)</th><th>cells</th></tr>
+<tr><td>cold</td><td>&minus;1.12</td><td>&minus;106</td><td>400</td><td>11,029</td></tr>
+<tr><td>sized with the recorded wires</td><td>&minus;1.33</td><td>&minus;138</td><td>442</td><td>11,344</td></tr>
+<tr><td>seeds where the second is worse</td><td>7 of 8</td><td>7 of 8</td><td>8 of 8</td><td>7 of 8</td></tr>
+</table>
+<ul>
+<li><strong>The record is stable.</strong> Between two seeds of the same netlist the wire down to the cells a root feeds
+(<code>tree_um</code>) correlates 0.96 to 0.98, the first segment 0.68 to 0.87, the slack 0.88 to 0.96, and four fifths
+of the 5% longest trees are the same roots. What one placement measured does describe the next.</li>
+<li><strong>The wire reader is off by default: sized with the record, the design places worse.</strong> Before placement
+it is ahead: the design sizing ends at a TNS of &minus;97 to &minus;112 ns, against &minus;117 ns cold. After placement it
+is behind in the table above.</li>
+<li><strong>Why: the placement amplifies a small difference.</strong> The two netlists differ in the drive strength of a
+few hundred cells and 0.5% of area. In the main global placement they are within 1% of each other at iteration 900
+(seed 4: half-perimeter 3.50e8 against 3.53e8 dbu). From there the routability inflation feeds itself: at the iteration
+cap of 1,500 the half-perimeter is 1.46e9 cold and 2.43e9 with the record, the inflated area 1.09 and 1.33 times, and
+the last iteration is the one kept. The routing residual right after it is worse with the record in 8 of 8 seeds (seed
+8: 529 against 87,140). With <code>synth.place.routability=false</code> the two are level on three seeds (cold WNS
+&minus;1.32 ns and HPWL 417 mm, with the record &minus;1.38 ns and 412 mm): no loss, and no gain either. This is a
+property of the placement, not of the mapping. It bounds what any mapper comparison on this vehicle can show, and it is
+the first thing to settle before steps 7 and 8 are measured after placement.</li>
+<li><strong>Tried and taken out: boundary times as mapping constraints</strong> (the mapper half of 2t-timecrit task
+E). With the shared policy on, a region was mapped against the recorded arrival of its inputs and required time of its
+outputs, with a guard of the window's share of the period. Before placement, where the placement amplifies nothing, the
+design sizing ended at a TNS of &minus;299, &minus;183 and &minus;84 ns on three seeds against &minus;117 ns cold; after
+placement it was worse in two of three (mean WNS &minus;1.69 ns). Every region maps at once against the boundary of the
+previous netlist, so both sides of a port spend the same slack, and the cover rounds have no wire, so a time measured
+with wires looks like slack to them. The record keeps the port times. A reader needs, in this order: wire delay in the
+cover rounds (positions, below), then a share of the slack per region or a remap of few regions at a time (the
+trigger).</li>
+<li><strong>Tried and taken out: measured wires in the design sizing.</strong> On the test library, timing
+<code>pass.tmap.size</code> on the measured wire of each recorded cell read &minus;1.8 ns, and on the whole buffer tree
+as one lumped wire &minus;117 ns, where the fanout estimate reads &minus;2.5 ns and the placement &minus;7.2 ns. A net the
+placement split needs a delay that grows with its length (the virtual buffer tree of T25), not a lumped RC;
+<code>tree_um</code> is recorded for it. The scalar wire-load table stays.</li>
+<li><strong>The test library is no vehicle.</strong> <code>inou/lefdef/tests/data/sky130hd.lib</code> has one drive
+strength per cell, and picorv32 maps to 26.5 k cells with it. Coverage measured there: the nets the recorded cells
+drive held 474 mm of wire, 986 mm with the nets of the cells the placement added behind them, against a placed
+half-perimeter of 897 mm.</li>
+</ul>
+<p>Tests: <code>//pass/synth:physical_record_test</code>, <code>//pass/tmap:mapper_test</code> (every cell against
+the literal its cover names), <code>//pass/tmap:sizer_test</code>, <code>//pass/tmap:tmap_provider_test</code>,
+<code>//lhd/tests:lhd_tmap_record_smoke</code> (placed run with registers by name and port times, restore, map again
+without the reader and get the first netlist, map again with it and prove the netlist).</p>
+
 <h3>Step 6: local remap and sizing engine (lands with step 3)</h3>
 <ul>
 <li><strong>Moves.</strong> Discrete gate sizing; 1-to-1 cut/cell remap on cuts whose leaves are mapped
@@ -583,8 +783,9 @@ tree's first-stage load instead of raw unbuffered fanout capacitance.</li>
 <li><strong>Order and sweeps.</strong> A levelization of the XAG that puts the two phases of a node in adjacent
 levels, the phase mapped at the lower level first, so inverter moves keep the topological order (UniMap). Runs <strong>multiple outer sweeps
 (3 delay sweeps + 2 area sweeps), executing a full forward/backward <code>pass/timing</code> STA walk before
-every sweep</strong> to refresh slews and required times. At whole-design scope (<code>Region_backend::refine</code>),
-the 3 delay sweeps visit only <code>violating()</code> (<code>slack_ps &lt; 0</code>) occurrences in
+every sweep</strong> to refresh slews and required times. At whole-design scope (<code>Region_backend::refine</code>; landed as a step of
+<code>lhd synth</code>, with delay sweeps that go on while they gain, see <a href="#step6-design">status</a>),
+the delay sweeps visit only <code>violating()</code> (<code>slack_ps &lt; 0</code>) occurrences in
 <a href="2t-timecrit.html">2t-timecrit</a> <code>Critical_targets</code> (bounded by
 <code>synth.timing.max_cell_percent</code>, using <code>targets.pin_score(sink)</code> for pin swaps). The targets
 are selected again from each walk: a snapshot belongs to one timing evaluation. The 2 area sweeps forbid creating
@@ -623,6 +824,91 @@ repair. Later sub-step.</li>
 not.</li>
 </ul>
 
+<h4 id="step7-status">Step 7 status (2026-12-05, not committed): cones planned on the incremental timer, opt-in, small gain</h4>
+<p>With <code>synth.timing.targets=true</code> and <code>pass.usyn.tmap=native</code> (both opt-in) a placed run has
+the step <code>pass.place.resynth.final</code> (<a href="../../pass/place/resynthesize.cpp">resynthesize.cpp</a>,
+<code>plan_cones</code>). Without them nothing changes: <code>pass.place.resynth</code> runs as before.</p>
+<ul>
+<li><strong>Plan.</strong> The roots are the shared targets with <code>violating() &amp;&amp; mffc_root</code>, in rank
+order, at most 1,024; cells the placement added and single buffers or inverters are skipped. For each root the MFFC is
+cut (at most 32 cells and 12 inputs), mapped by the native cone provider with the measured boundary, and proved. A
+mapping that is the same cells wired the same way is dropped, and so is one that grows the design when the growth
+allowance of the placement is used up. The others go on the what-if timer of <code>pass/timing</code>: the new cells
+are added at positions interpolated across the cone, every changed net gets a Steiner wire, and the cone is kept when
+TNS gets better by a picosecond and WNS is not worse, or the reverse. Cones do not overlap. Nothing is copied or placed
+while planning.</li>
+<li><strong>Two candidates per cone.</strong> First the delay mapping (cone provider <code>native</code>). When that
+one is not kept, the same cone mapped with the area recovery of ordinary mapping (<code>native.area</code>, new): it is
+the one that fits when the design may not grow.</li>
+<li><strong>Commit.</strong> The kept cones are cut again in one copy of the design, proved again, spliced and
+ECO-legalized, and one full evaluation confirms them. If it does not, the more critical half is tried, up to three
+confirmations; a refused one says why (<code>refused</code>: <code>max_delay</code>, <code>setup_wns</code>, &hellip;).
+The design never gets slower.</li>
+<li><strong>After the final solve, not before it.</strong> The final solve moves every cell (picorv32, seed 4: 71 &micro;m
+on average; the reported wirelength is 834 mm before it and 435 mm after). A cone accepted before it was judged on wires
+the design does not keep. Measured on five seeds with an earlier build: cones after the solve only, mean TNS
+&minus;98.1 ns against &minus;98.9 ns without cones and never worse; cones before and after, &minus;99.5 ns, better on three seeds
+and worse on two (one by 14 ns). So the cones run after it. They keep the earlier position when they cannot run after
+it: with a physical clock tree, with the route handoff, and in GUI repair.</li>
+<li><strong>Report.</strong> <code>qor.place.resynth_final</code> and <code>place/resynth_final.json</code>: where
+every root went, the kept cones with their root, their candidate (0 delay, 1 area) and the slack the timer gave, and
+each confirmation. What the final solve reported (<code>legroute</code> and its verdict) stays in the QoR.</li>
+<li><strong>Timer (two changes to <code>Engine::set_net</code>).</strong> A new cell took its place in the evaluation
+order at its first connected input, and a later input whose driver came after it was refused: a cell that drives
+nothing yet now moves behind that driver with all its pins, so the inputs connect in any order
+(<code>FastEngineEdits.ANewCellConnectsItsInputsInAnyOrder</code>). And a new cell was refused (&ldquo;no room in the
+order&rdquo;) when a reader sat right behind its driver, which is where an earlier edit puts one: the cell now takes
+the next room among the later readers of that driver (<code>FastEngineEdits.ManyNewCellsReadOneDriver</code>; it was 1
+cone of 1,862, and the report now names the reason of a cone the timer refuses, <code>unmodelled_reason</code>).
+Still refused: &ldquo;a sink would come before its driver in the order&rdquo; on 3 cones of 256 (seed 4 with the growth
+allowance at 10%; none in the eight default runs). The planner skips such a cone; renumbering the order past the
+reader is not written.</li>
+</ul>
+<p><strong>Measured</strong> on picorv32 (full sky130hd, 5 ns, utilization 0.30, 8 placement seeds, fresh workdirs), on
+the tree after the pull of 2026-12-05 (it moved the baselines, so both rows were run again). The baseline is the same
+binary with <code>synth.place.resynth=false</code>: the cones are the only difference.</p>
+<table>
+<tr><th>5 ns, mean of 8 seeds</th><th>WNS (ns)</th><th>TNS (ns)</th><th>HPWL (mm)</th><th>cells</th></tr>
+<tr><td>without the cones</td><td>&minus;1.143</td><td>&minus;109.3</td><td>409.6</td><td>11,019</td></tr>
+<tr><td>with the cones</td><td>&minus;1.115</td><td>&minus;106.5</td><td>412.5</td><td>11,019</td></tr>
+<tr><td>seeds where the cones are better</td><td>7 of 8 (one equal)</td><td>8 of 8</td><td>0 of 8</td><td>equal</td></tr>
+</table>
+<ul>
+<li><strong>The gain is small: 28 ps of WNS and 2.5% of TNS.</strong> No seed is worse. The step takes 0.9 to 1.2 s of a
+75 s run. Wirelength grows with the cones committed (0.3% with 140 of them, 0.7% with 218), so it is the wire of the
+new cells; it was not looked at further.</li>
+<li><strong>Where the 1,862 roots of the eight runs went.</strong> 218 kept (12%), all committed, each run in its first
+confirmation. 566 refused by the growth allowance (30%). 439 not faster on the timer (24%). 290 a single buffer or
+inverter (16%). 243 the same structure (13%). 78 not cut, 28 overlapping an earlier cone. None failed to map, to prove
+or to be timed.</li>
+<li><strong>What the second candidate gave.</strong> Same eight seeds on the tree before the pull, one candidate against
+two: kept cones 152 to 244, committed 140 to 203, growth refusals 668 to 559, mean WNS &minus;1.108 to &minus;1.097 ns and mean
+TNS &minus;104.2 to &minus;103.2 ns (baseline &minus;1.123 and &minus;106.1). On the current tree 59 of the 218 kept cones are the area
+mapping.</li>
+<li><strong>The growth allowance is what limits it.</strong> <code>synth.place.growth</code> is 5% of the synthesized
+area, and the repair before the cones leaves the design above it (seed 5: +7.0% area with +0.5% cells), so only a cone
+that adds no cell and no area is admitted: the 218 kept cones replace 502 cells by 502 cells. With the allowance at 10%
+on seed 5 the repair left room: no cone was refused, 45 were kept (all the delay mapping), and the run went from
+&minus;0.945 to &minus;0.737 ns of WNS and from &minus;65.4 to &minus;57.3 ns of TNS for 45 cells more. On seed 4 at 10% the repair used
+the room: 59 cones were still refused and the cones gained 20 ps and 5.8 ns. Whether the cones get a share of the allowance of their own, as
+the electrical sweep has, is a default and needs a ruling.</li>
+<li><strong>The timer against the confirmation.</strong> On the current tree every first confirmation was accepted.
+On the tree before the pull two of eight were refused: WNS and TNS were better, and the longest arrival of the design
+was longer (<code>max_delay</code>). Halving then committed 20 of 41 and 6 of 26 cones. Dropping only the cones next
+to the pins that got slower, instead of halving, was tried and removed: it committed nothing on one seed and one cone
+on the other. On a 294-cell design a plan of +9 ps came back as &minus;8 ps and was refused: the cells do not land where
+the plan put them.</li>
+<li><strong>Not done.</strong> The decomposition tables and the ranked candidates of T17 (the two candidates are two
+runs of the same mapper), and any record of a candidate in the workdir or the technology DB (step 8). Cones after CTS
+and after routing (the windowed moves of the step text), and the pass on the ABC mapper path (it keeps the older
+four-cone trial).</li>
+</ul>
+<p><strong>Tests.</strong> <code>//lhd/tests:lhd_tmap_resynth_smoke</code> (a kept cone is spliced, confirmed and the
+netlist proved against the source; it needs seven more cells than the fixture library has,
+<code>lhd/tests/sky130hd_comb7.{lib,lef}.part</code>), the two engine tests above, and by hand four small designs with
+the full library, all PROVEN-full with 11 to 27 new cells. LEC of the picorv32 netlists runs out of proof budget with
+or without cones, so it says nothing either way. <code>bazel test -c opt --config=all //...</code> on the merged tree:
+4,460 of 4,460.</p>
 <h3>Step 8: technology DB</h3>
 <ul>
 <li><strong>State and location (T20, T21, T22).</strong> Under <code>lhd.techdb</code> (default

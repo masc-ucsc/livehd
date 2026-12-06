@@ -10,6 +10,10 @@
 // pins. Area sweeps then move cells back to a smaller size where the local region keeps a slack that is not
 // negative, or not worse than it was. A full timing of the netlist precedes every sweep. No trial netlists, no
 // backtracking.
+//
+// This is the cold regional estimate of sizing: the netlist is one region, timed alone against its budget, and what
+// it calls critical is local slack. It reads no Critical_targets (todo 2t-timecrit) and does not count toward that
+// selector's cap. The sizing that does, on the timing of the whole design, is design_sizer.hpp.
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -27,6 +31,7 @@ struct Size_options {
   std::vector<double>   input_slew_ps;   // per source, then per latch output; empty: library reference slew
   std::vector<double>   required;        // per output, then per latch input; empty: target
   std::vector<double>   output_load_ff;  // per output, then per latch input; empty: the library reference load
+  std::vector<double>   wire_ff;         // per cell: the capacitance of the wire its output drives; empty: none
   std::function<bool()> admit;           // polled between cells; false stops the sizing where it is
 };
 

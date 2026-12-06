@@ -23,6 +23,7 @@
 
 #include "cell.hpp"
 #include "dlop.hpp"
+#include "liberty_expression.hpp"
 #include "liberty_stream.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
@@ -44,6 +45,7 @@ std::string read_files(const std::string& lib_files, size_t* reads = nullptr) {
   std::string       path;
   while (ss >> path) {
     if (auto text = livehd::liberty::read_liberty_file(path)) {  // a .gz library decompressed
+      if (auto resolved = Liberty_expressions{}.rewrite(*text)) *text = std::move(*resolved);
       if (reads) {
         ++*reads;
       }
@@ -2674,7 +2676,7 @@ std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* 
   const auto& voltage = scan.get<Voltage_visitor>().value;
   char*      end     = nullptr;
   const auto v       = std::strtod(voltage.c_str(), &end);
-  if (!voltage.empty() && end != voltage.c_str() && std::isfinite(v) && v > 0) {
+  if (!voltage.empty() && end != voltage.c_str() && *end == 0 && std::isfinite(v) && v > 0) {
     proxy.voltage = v;
   }
   return proxy;
