@@ -1310,6 +1310,50 @@ TEST(BitwidthInfer, StampedLaneDriverWiderByInferenceIsMasked) {
   EXPECT_EQ(gu::type_op_of(lanes.front().value.get_master_node()), Ntype_op::Get_mask) << "the lane reads its driver through a window mask";
 }
 
+TEST(BitwidthInfer, LaneFitSurvivesAssignmentBypass) {
+  namespace gu = livehd::graph_util;
+  for (const bool stamp_operand : {true, false}) {
+    auto g = bounded_inputs(stamp_operand ? "bw_concat_bypass_stamped" : "bw_concat_bypass_unstamped", 8, 8);
+    auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
+    g->get_input_pin("a").connect_sink(gu::setup_sink_pid(sum, 0));
+    g->get_input_pin("b").connect_sink(gu::setup_sink_pid(sum, 0));
+    auto sum_out = sum.create_driver_pin(0);
+    if (stamp_operand) {
+      gu::set_ubits(sum_out, 8);
+    }
+    auto buffer = gu::create_typed_node(*g, Ntype_op::Or);
+    sum_out.connect_sink(gu::setup_sink_pid(buffer, 0));
+    auto buffer_out = buffer.create_driver_pin(0);
+    gu::set_ubits(buffer_out, 8);
+    auto concat = gu::create_typed_node(*g, Ntype_op::Concat);
+    buffer_out.connect_sink(gu::setup_sink_pid(concat, 0));
+    gu::create_const(*g, *Dlop::create_integer(8)).connect_sink(gu::setup_sink_pid(concat, 1));
+    concat.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
+    EXPECT_NO_THROW((void)run_and_read_driver(g, concat)) << (stamp_operand ? "stamped" : "unstamped") << " operand";
+    const auto lanes = gu::concat_lanes(concat);
+    ASSERT_EQ(lanes.size(), 1u);
+    EXPECT_TRUE(gu::concat_lane_violation(lanes).empty());
+    EXPECT_EQ(gu::type_op_of(lanes.front().value.get_master_node()), Ntype_op::Get_mask) << "the bypassed lane reads its new driver through a window mask";
+  }
+}
+
+TEST(BitwidthInfer, LaneFitIsPerLaneNotPerDriver) {
+  namespace gu = livehd::graph_util;
+  auto g = bounded_inputs("bw_concat_per_lane_fit", 8, 8);
+  auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
+  g->get_input_pin("a").connect_sink(gu::setup_sink_pid(sum, 0));
+  g->get_input_pin("b").connect_sink(gu::setup_sink_pid(sum, 0));
+  auto sum_out = sum.create_driver_pin(0);
+  gu::set_ubits(sum_out, 8);
+  auto concat = gu::create_typed_node(*g, Ntype_op::Concat);
+  sum_out.connect_sink(gu::setup_sink_pid(concat, 0));
+  gu::create_const(*g, *Dlop::create_integer(8)).connect_sink(gu::setup_sink_pid(concat, 1));
+  sum_out.connect_sink(gu::setup_sink_pid(concat, 2));
+  gu::create_const(*g, *Dlop::create_integer(4)).connect_sink(gu::setup_sink_pid(concat, 3));
+  concat.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
+  EXPECT_THROW((void)run_and_read_driver(g, concat), std::runtime_error) << "the 4-bit lane's driver was already 8 bits wide on entry";
+}
+
 TEST(BitwidthMasks, DropsOnlyFiniteLowMaskIdentities) {
   namespace gu = livehd::graph_util;
   int id = 0;

@@ -277,6 +277,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "compile_concat_lane_bypass_test",
+    size = "small",
+    srcs = ["compile_concat_lane_bypass_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 # `inst has "port"` in a test block is a compile-time constant: one testbench drives a Pyrope DUT with an extra
 # port, one without it, and a Verilog lg: library without it; the arm reading the port exists only where it does.
 sh_test(
