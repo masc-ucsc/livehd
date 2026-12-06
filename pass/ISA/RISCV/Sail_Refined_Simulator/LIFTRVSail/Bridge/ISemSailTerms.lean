@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, the bridge through `ISem` (milestone G2): `Arch` = Sail on the 46 kinds
+# LIFT route 1, the bridge through `ISem` (milestone G2): `Arch` = Sail on every `ISem` kind
 
 G1 read `Arch`'s 46 instruction kinds of RV32I and M into `ISem` terms (`LIFTRVSail/ISemTerms.lean`:
 `archTable`, `semOf`, `execute_eq_isem`). G2 has three parts: the simulation, once for every term
@@ -8,10 +8,11 @@ G1 read `Arch`'s 46 instruction kinds of RV32I and M into `ISem` terms (`LIFTRVS
 
 2. **Per instruction, generated** (`sail_semOf_sound`): Sail's own `execute` on the instruction is
    the term run on Sail's state through `sailIface` (`sailRun`, `ISemSail.lean`), under `Rel` and
-   the instruction's side condition (`ExecSide`, M2.4's). Its 46 cases come from `semOf`'s
-   definition (`split`), and each is proved by the bridge tactic `isem_bridge sailBridge`
-   (`pass/ISA/Shared/LIFT/ISemBridge.lean`, `ISemSailReify.lean`): nothing per instruction is
-   written by hand, and the kernel checks every case.
+   the instruction's side condition (`ExecSide`, M2.4's). Its cases come from `semOf`'s
+   definition (`split`); the 46 of RV32I and M are each proved by the bridge tactic `isem_bridge
+   sailBridge` (`pass/ISA/Shared/LIFT/ISemBridge.lean`, `ISemSailReify.lean`), nothing per instruction
+   written by hand, and the 16 CSR and system ones (milestone M4) by `ISemSailSys.lean`'s theorems
+   (`sys_sound`); the kernel checks every case.
 3. **The composition** (`exec_isem`): `Arch.execute = archRun term` (G1), `archRun term ~ sailRun
    term` under `Rel` (the simulation theorem, part 1: `sail_sim_run`), and
    `sailRun term = Sail's execute` (part 2) give M2.4's `ExecRel` for every instruction `semOf` covers:
@@ -25,13 +26,14 @@ new route for every ClassI instruction but the RV64 shape `LOAD _ _ _ true 4` (L
 
 The side conditions are M2.4's (`ExecSide`): a jump or branch target is even (Sail's `jump_to`
 asserts it), a load or store is `MemOK` (a width of 1, 2 or 4 bytes, aligned, in RAM, not a
-device). The simulation needs, for each term, that it reads only `misa` among the CSRs and writes
-none (`semOf_csrs`, by evaluation) and that its accesses are `MemOK` where `Arch`'s run reaches them
-(`semOf_accessOK`, from `ExecSide`).
+device); the CSR and system instructions have none. The simulation needs, for each term, that it
+reads only `misa` and `mstatus` at a literal CSR number and writes none there (`semOf_csrs`, by
+evaluation) and that its accesses are `MemOK` where `Arch`'s run reaches them, its CSR accesses at a
+computed number only where `Arch`'s check passes (`semOf_accessOK`, from `ExecSide`).
 
 Built by lake only: it imports the Sail model.
 -/
-import LIFTRVSail.Bridge.ISemSailReify
+import LIFTRVSail.Bridge.ISemSailSys
 
 set_option linter.unusedSimpArgs false
 
@@ -54,9 +56,11 @@ theorem sail_semOf_sound {i : Arch.Instr} {x : Inst LIFTRV.isemSig Arch.Exceptio
   split at hx
   all_goals first
     | contradiction
+    | (cases hx; sys_sound)
     | (cases hx; isem_bridge sailBridge)
 
-/-- Every term of the table reads only `misa` among the CSRs and writes none (by evaluation). -/
+/-- Every term of the table reads only `misa` and `mstatus` at a literal CSR number and writes none at a
+literal number (by evaluation); the CSR instructions' reads and writes are at a computed number. -/
 theorem semOf_csrs {i : Arch.Instr} {x : Inst LIFTRV.isemSig Arch.ExceptionType} (hx : semOf i = some x) :
     x.t.csrsIn csrRd csrWr = true := by
   unfold semOf at hx
@@ -73,6 +77,7 @@ theorem semOf_accessOK {i : Arch.Instr} {x : Inst LIFTRV.isemSig Arch.ExceptionT
   split at hx
   all_goals first
     | contradiction
+    | (cases hx; sys_accessOK)
     | (cases hx; simp only [ExecSide] at hs; isem_unfold; simp [Stmt.AccessOK, Expr.eval, archIface, memOK, hs])
 
 /-- **`Arch` equals Sail on every instruction of the `ISem` table** (milestone G2): for an
@@ -111,6 +116,30 @@ theorem exec_M (h : Rel a s) (i : Arch.Instr) (hi : mKind i = true) : ExecRel a 
   match i, hi with
   | .MUL _ _ _ ⟨false, true, true⟩, _ | .MUL _ _ _ ⟨true, true, true⟩, _ | .MUL _ _ _ ⟨true, true, false⟩, _
   | .MUL _ _ _ ⟨true, false, false⟩, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => trivial
+
+/-! ## The CSR and system instructions (milestone M4) -/
+
+/-- The CSR and system instructions: CSRRW, CSRRS, CSRRC and their immediate forms, ECALL, EBREAK, MRET, SRET,
+WFI, FENCE.I, FENCE.TSO, the reserved fences, and ILLEGAL (an encoding the decoder does not know). -/
+def sysKind : Arch.Instr → Bool
+  | .CSRReg .. | .CSRImm .. | .ECALL | .EBREAK | .MRET | .SRET | .WFI | .FENCEI | .FENCE_TSO
+  | .FENCEI_RESERVED .. | .FENCE_RESERVED .. | .ILLEGAL _ => true
+  | _ => false
+
+theorem sysKind_semOf {i : Arch.Instr} (hi : sysKind i = true) : (semOf i).isSome = true := by
+  cases i with
+  | CSRReg _ _ _ op => cases op <;> rfl
+  | CSRImm _ _ _ op => cases op <;> rfl
+  | _ => first | rfl | simp [sysKind] at hi
+
+/-- **`Arch` equals Sail on the CSR and system instructions** (milestone M4, in M2.4's form `ExecRel`): under
+`Rel`, with no side condition. Composed by `exec_isem` from G1, the simulation (the CSR reads and writes where
+`Arch`'s check passes, `Bridge/Csr.lean`) and the per-kind theorems (`ISemSailSys.lean`). The results: retire
+(a CSR access that passes the check, MRET from Machine, the fences), `Illegal_Instruction` (a CSR access that fails
+it, MRET from User, SRET, WFI from User, ILLEGAL), `Trap` (ECALL), `Memory_Exception` (EBREAK), `Enter_Wait` (WFI
+from Machine). -/
+theorem exec_sys (h : Rel a s) (i : Arch.Instr) (hi : sysKind i = true) : ExecRel a s i :=
+  exec_isem h (sysKind_semOf hi) (by cases i <;> simp_all [sysKind, ExecSide])
 
 /-- Every ClassI instruction with its side condition is in the `ISem` table, but the RV64 load
 `LOAD _ _ _ true 4` (LWU), which the decoder never makes. -/

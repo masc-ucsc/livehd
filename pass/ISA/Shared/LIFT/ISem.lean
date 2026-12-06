@@ -14,11 +14,17 @@ An `ISem` term says what one instruction does. It has two layers.
   CSR, read or write memory, branch on a Boolean, retire, or trap with a cause and a value. A
   statement is a tree: each effect names the rest of the instruction (`k`), and a branch has two
   rests. A load binds its value as a new variable of the context.
+- **The system part** (milestone M4, CSR and system instructions): the privilege (`Expr.priv`), the
+  CSR access check (`Expr.csrOK`), a CSR read and write at a computed number (`Stmt.rdcsr`, which binds
+  the value like a load, and `Stmt.wrcsr`), the return from a trap handler (`Stmt.xret`, which binds the
+  pc to resume at), and three more ways to end: the instruction is illegal, the hart waits, or a trap
+  with a cause and no value is taken at a pc (`illegal`, `wait`, `trapAt`).
 
 **Meaning.** `Expr.eval` and `Stmt.exec` run a term on an abstract state `σ`, given a small
 interface (`Iface`): the pc, the fall-through pc and its update, register read and write, memory
-read and write of `n` bytes (each may fault), CSR read and write. Expressions read the state as it
-was before the instruction (`s0`); effects change the current state. A load reads the current state.
+read and write of `n` bytes (each may fault), CSR read and write, the privilege, the CSR access check
+and the return from a trap handler. Expressions read the state as it was before the instruction
+(`s0`); effects change the current state. A load and a CSR read (`rdcsr`) read the current state.
 
 **Why this shape.** An ISA's reference model (RISC-V: `LIFTRVSail.Arch`) is one instance of the
 interface. A fast simulator is another. A compiler from `ISem` to fast code then needs one theorem
@@ -28,9 +34,9 @@ for all terms, not one per instruction (`pass/ISA/Generator/README.md`).
 instruction kinds, with the proof that the model's step is the row's term. The reifier
 (`ISemReify.lean`) makes the terms, the rows and the proofs from the model.
 
-**Room to grow (not used yet).** More sorts (`Ty`: integers, arrays), bounded loops, a statement
-that reads the current state into a variable (for an instruction that reads back what it wrote),
-and channels (transaction-level specs). Each is a new constructor and a new case of `eval` or `exec`.
+**Room to grow (not used yet).** More sorts (`Ty`: integers, arrays), bounded loops, and channels
+(transaction-level specs). Each is a new constructor and a new case of `eval` or `exec`, as the system
+part was: its constructors come after the old ones, which keep their meaning.
 
 Route 2's expression language (`LIFTRVIla.IExpr`) is a fragment of `Expr`: its embedding and its
 theorem are in `LIFTRVIla/ISem.lean`.
@@ -99,6 +105,13 @@ structure Iface (S : Sig) (C : Type) (σ : Type) where
   wrMem : σ → (n : Nat) → BitVec S.xlen → BitVec (8 * n) → Option C × σ
   rdCsr : σ → BitVec S.cw → BitVec S.xlen
   wrCsr : σ → BitVec S.cw → BitVec S.xlen → σ
+  /-- the current privilege level, as a number (RISC-V: User 0, Supervisor 1, Machine 3) -/
+  priv  : σ → BitVec S.xlen
+  /-- whether CSR `c` may be accessed at the state's privilege (and written, when the flag is set) -/
+  csrOK : σ → BitVec S.cw → Bool → Bool
+  /-- return from the trap handler (RISC-V: MRET's part of `exception_handler`): the pc to resume at,
+  and the state after -/
+  xret  : σ → BitVec S.xlen × σ
 
 /-! ## Operators that core's `BitVec` does not name -/
 
@@ -161,6 +174,12 @@ inductive Expr (S : Sig) (Γ : List Ty) : Ty → Type where
   | bor (a b : Expr S Γ .bool) : Expr S Γ .bool
   | bnot (a : Expr S Γ .bool) : Expr S Γ .bool
   | ite {t : Ty} (c : Expr S Γ .bool) (a b : Expr S Γ t) : Expr S Γ t
+  -- the system part (milestone M4)
+  /-- the privilege before the instruction -/
+  | priv : Expr S Γ (.bv S.xlen)
+  /-- the CSR access check: may CSR `c` be accessed (written, if `w`) at the privilege before the
+  instruction -/
+  | csrOK (c : Expr S Γ (.bv S.cw)) (w : Expr S Γ .bool) : Expr S Γ .bool
 
 /-- The value of an expression: the context's values `env`, the state `s` before the instruction. -/
 def Expr.eval {S : Sig} {C σ : Type} (I : Iface S C σ) {Γ : List Ty} (env : Env Γ) (s : σ) :
@@ -202,14 +221,21 @@ def Expr.eval {S : Sig} {C σ : Type} (I : Iface S C σ) {Γ : List Ty} (env : E
   | _, .bor a b => (a.eval I env s : Bool) || b.eval I env s
   | _, .bnot a => !(a.eval I env s : Bool)
   | _, .ite c a b => if (c.eval I env s : Bool) then a.eval I env s else b.eval I env s
+  | _, .priv => I.priv s
+  | _, .csrOK c w => I.csrOK s (c.eval I env s) (w.eval I env s)
 
 /-! ## Statements -/
 
 /-- How an instruction ends: it retires, or it traps with a cause and a value (an address, or
-whatever the ISA records). -/
+whatever the ISA records). The system part adds: the instruction is illegal (the ISA traps with its
+encoding), the hart waits (for an interrupt), or a trap with a cause and no value is taken at a pc
+(RISC-V: ECALL, Sail's `Trap` result). -/
 inductive Outcome (C : Type) (w : Nat) where
   | retire
   | trap (c : C) (v : BitVec w)
+  | illegal
+  | wait
+  | trapAt (c : C) (pc : BitVec w)
   deriving Repr, DecidableEq
 
 /-- An instruction's effects. Each effect names the rest of the instruction, `k`. -/
@@ -232,6 +258,20 @@ inductive Stmt (S : Sig) (C : Type) : List Ty → Type where
   /-- write the `n` bytes of `v` at `a`. A fault traps with the fault and the address. -/
   | store {Γ : List Ty} (n : Nat) (a : Expr S Γ (.bv S.xlen)) (v : Expr S Γ (.bv (8 * n))) (k : Stmt S C Γ) :
       Stmt S C Γ
+  -- the system part (milestone M4)
+  /-- read CSR `c` (a number computed by an expression) of the current state; the rest sees the value
+  as the variable `.here`. A run reaches it only after the access check (`Stmt.AccessOK`). -/
+  | rdcsr {Γ : List Ty} (c : Expr S Γ (.bv S.cw)) (k : Stmt S C (.bv S.xlen :: Γ)) : Stmt S C Γ
+  /-- write CSR `c` (a computed number); `wcsr` is the same with a literal number -/
+  | wrcsr {Γ : List Ty} (c : Expr S Γ (.bv S.cw)) (v : Expr S Γ (.bv S.xlen)) (k : Stmt S C Γ) : Stmt S C Γ
+  /-- return from the trap handler (`Iface.xret`); the rest sees the pc to resume at as `.here` -/
+  | xret {Γ : List Ty} (k : Stmt S C (.bv S.xlen :: Γ)) : Stmt S C Γ
+  /-- the instruction is illegal -/
+  | illegal {Γ : List Ty} : Stmt S C Γ
+  /-- the hart waits -/
+  | wait {Γ : List Ty} : Stmt S C Γ
+  /-- a trap with cause `c` and no value, taken at the pc `a` -/
+  | trapAt {Γ : List Ty} (c : C) (a : Expr S Γ (.bv S.xlen)) : Stmt S C Γ
 
 /-- Run a statement: `s0` is the state before the instruction (what expressions read), `s` the
 current state (what effects change). Returns the outcome and the final state. -/
@@ -251,6 +291,12 @@ def Stmt.exec {S : Sig} {C σ : Type} (I : Iface S C σ) (s0 : σ) :
     match I.wrMem s n (a.eval I env s0) (v.eval I env s0) with
     | (none, s') => k.exec I s0 env s'
     | (some e, s') => (.trap e (a.eval I env s0), s')
+  | _, env, .rdcsr c k, s => k.exec I s0 (.cons (I.rdCsr s (c.eval I env s0)) env) s
+  | _, env, .wrcsr c v k, s => k.exec I s0 env (I.wrCsr s (c.eval I env s0) (v.eval I env s0))
+  | _, env, .xret k, s => k.exec I s0 (.cons (I.xret s).1 env) (I.xret s).2
+  | _, _, .illegal, s => (.illegal, s)
+  | _, _, .wait, s => (.wait, s)
+  | _, env, .trapAt c x, s => (.trapAt c (x.eval I env s0), s)
 
 /-- One instruction: its term, run from the state `s` with the fields `env`. -/
 def Stmt.run {S : Sig} {C σ : Type} (I : Iface S C σ) {Γ : List Ty} (t : Stmt S C Γ) (env : Env Γ) (s : σ) :
@@ -267,6 +313,8 @@ def Expr.size {S : Sig} {Γ : List Ty} : {t : Ty} → Expr S Γ t → Nat
   | _, .shl a b | _, .lshr a b | _, .ashr a b | _, .concat a b | _, .eq a b | _, .ult a b | _, .slt a b
   | _, .band a b | _, .bor a b => a.size + b.size + 1
   | _, .ite c a b => c.size + a.size + b.size + 1
+  | _, .priv => 1
+  | _, .csrOK c w => c.size + w.size + 1
 
 /-- A statement's size: the number of its statement and expression nodes. -/
 def Stmt.size {S : Sig} {C : Type} : {Γ : List Ty} → Stmt S C Γ → Nat
@@ -277,6 +325,11 @@ def Stmt.size {S : Sig} {C : Type} : {Γ : List Ty} → Stmt S C Γ → Nat
   | _, .ite c a b => c.size + a.size + b.size + 1
   | _, .load _ a k => a.size + k.size + 1
   | _, .store _ a v k => a.size + v.size + k.size + 1
+  | _, .rdcsr c k => c.size + k.size + 1
+  | _, .wrcsr c v k => c.size + v.size + k.size + 1
+  | _, .xret k => k.size + 1
+  | _, .illegal | _, .wait => 1
+  | _, .trapAt _ x => x.size + 1
 
 /-! ## Tables of instructions -/
 
@@ -306,13 +359,16 @@ structure Entry {S : Sig} {C I σ R : Type} (f : σ → I → R)
 theorem Stmt.run_eq {S : Sig} {C σ : Type} (I : Iface S C σ) {Γ : List Ty} (t : Stmt S C Γ) (env : Env Γ) (s : σ) :
     t.run I env s = t.exec I s env s := rfl
 
-/-- A statement made only of branches, register writes, pc updates and `ret` never traps. -/
+/-- A statement made only of branches, register and CSR writes, CSR reads, pc updates, trap returns
+and `ret` never traps (it retires). -/
 def Stmt.noTrap {S : Sig} {C : Type} : {Γ : List Ty} → Stmt S C Γ → Bool
   | _, .ret => true
   | _, .trap _ _ => false
   | _, .wreg _ _ k | _, .setpc _ k | _, .wcsr _ _ k => k.noTrap
   | _, .ite _ a b => a.noTrap && b.noTrap
   | _, .load _ _ _ | _, .store _ _ _ _ => false
+  | _, .rdcsr _ k | _, .wrcsr _ _ k | _, .xret k => k.noTrap
+  | _, .illegal | _, .wait | _, .trapAt _ _ => false
 
 theorem Stmt.exec_noTrap {S : Sig} {C σ : Type} (I : Iface S C σ) (s0 : σ) :
     {Γ : List Ty} → (env : Env Γ) → (t : Stmt S C Γ) → t.noTrap = true → (s : σ) →
@@ -330,5 +386,11 @@ theorem Stmt.exec_noTrap {S : Sig} {C σ : Type} (I : Iface S C σ) (s0 : σ) :
     · exact Stmt.exec_noTrap I s0 env b h.2 s
   | _, _, .load _ _ _, h, _ => by simp [noTrap] at h
   | _, _, .store _ _ _ _, h, _ => by simp [noTrap] at h
+  | _, env, .rdcsr c k, h, s => Stmt.exec_noTrap I s0 _ k h _
+  | _, env, .wrcsr _ _ k, h, s => Stmt.exec_noTrap I s0 env k h _
+  | _, env, .xret k, h, s => Stmt.exec_noTrap I s0 _ k h _
+  | _, _, .illegal, h, _ => by simp [noTrap] at h
+  | _, _, .wait, h, _ => by simp [noTrap] at h
+  | _, _, .trapAt _ _, h, _ => by simp [noTrap] at h
 
 end LIFT.ISem

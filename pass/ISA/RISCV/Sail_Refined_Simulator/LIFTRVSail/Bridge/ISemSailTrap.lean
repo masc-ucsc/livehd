@@ -88,6 +88,11 @@ theorem sailSimT (s₀ : St) :
     · rw [h.1.sail_wrMem_fault hm, arch_wrMem_fault hm]
       obtain ⟨-, hr, hf⟩ := h.1.mem_write_value_fault hm v
       exact ⟨rfl, hr, h.2.trans hf⟩
+  priv h := (sailSimAcc s₀).priv h
+  csrOK c w h := (sailSimAcc s₀).csrOK c w h
+  rdCsrChk c w h hc := (sailSimAcc s₀).rdCsrChk c w h hc
+  wrCsrChk c v h hc := (sailSimAcc s₀).wrCsrChk c v h hc
+  xret h := (sailSimAcc s₀).xret h
 
 /-- **The simulation theorem with the faults**: `sail_sim` for a term whose loads and stores are `MemOK`,
 `DevOK` or `FaultOK` where `Arch`'s run reaches them. -/
@@ -190,6 +195,7 @@ theorem semOf_accessOK_t {i : Arch.Instr} {x : Inst LIFTRV.isemSig Arch.Exceptio
           | exact hs.width_ne_one.elim
           | (simp [Stmt.AccessOK, Expr.eval, archIface, accOKT, accOK, hs]; done)
           | (simp [Stmt.AccessOK, Expr.eval, archIface, accOKT, accOK, hs, hs.urem_ne]; done))
+    | (cases hx; sys_accessOK)
 
 /-! ## 3. The composition -/
 

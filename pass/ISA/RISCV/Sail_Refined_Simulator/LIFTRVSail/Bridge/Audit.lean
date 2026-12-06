@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4, devices and traps included)
+# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4: devices, traps, CSR and system instructions)
 
 Built by lake (`lake build LIFTRVSail.Bridge.Audit`): the bridge imports Sail's model. Each line
 fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound`
@@ -370,6 +370,104 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.faultSide_semOf
 #audit_axioms LIFTRVSail.Bridge.exec_mis
 #audit_axioms LIFTRVSail.Bridge.exec_fault
+-- milestone M4, CSR and system instructions: Sail's CSR access check equals Arch's for every CSR number, its
+-- reads and writes (the legalizations, Inv kept) on the CSRs accessible here, MRET's handler (Inv kept)
+-- (Csr.lean); Sail's interface's privilege, check and trap return under Rel (ISemSail.lean)
+#audit_axioms LIFTRVSail.Bridge.Rel.cE_F
+#audit_axioms LIFTRVSail.Bridge.Rel.cE_V
+#audit_axioms LIFTRVSail.Bridge.Rel.cE_Zfinx
+#audit_axioms LIFTRVSail.Bridge.Rel.cE_Smcntrpmf
+#audit_axioms LIFTRVSail.Bridge.Rel.cE_Zkr
+#audit_axioms LIFTRVSail.Bridge.Rel.cE_Zicntr
+#audit_axioms LIFTRVSail.Bridge.Rel.counterEnabled
+#audit_axioms LIFTRVSail.Bridge.sail_is_CSR_accessible_off
+#audit_axioms LIFTRVSail.Bridge.arch_is_CSR_accessible_off
+#audit_axioms LIFTRVSail.Bridge.Rel.isCsrAccessible
+#audit_axioms LIFTRVSail.Bridge.privLevel_to_bits_privToSail
+#audit_axioms LIFTRVSail.Bridge.Rel.checkCsr
+#audit_axioms LIFTRVSail.Bridge.check_CSR_mem
+#audit_axioms LIFTRVSail.Bridge.check_CSR_write_mem
+#audit_axioms LIFTRVSail.Bridge.Rel.readCsr
+#audit_axioms LIFTRVSail.Bridge.csr_id_read_callback_ok
+#audit_axioms LIFTRVSail.Bridge.csr_id_write_callback_ok
+#audit_axioms LIFTRVSail.Bridge.bv2_cases
+#audit_axioms LIFTRVSail.Bridge.Rel.haveNominalPrivLevel
+#audit_axioms LIFTRVSail.Bridge.Rel.lowestSupportedPrivLevel
+#audit_axioms LIFTRVSail.Bridge.extStatus_of_bits_dirty
+#audit_axioms LIFTRVSail.Bridge.Rel.legalizeMstatus
+#audit_axioms LIFTRVSail.Bridge.Rel.legalizeMisa
+#audit_axioms LIFTRVSail.Bridge.Rel.legalizeMie
+#audit_axioms LIFTRVSail.Bridge.Rel.legalizeMip
+#audit_axioms LIFTRVSail.Bridge.legalize_tvec_eq
+#audit_axioms LIFTRVSail.Bridge.extractLsb_31_0
+#audit_axioms LIFTRVSail.Bridge.legalize_mcountinhibit_eq
+#audit_axioms LIFTRVSail.Bridge.legalize_xepc_eq
+#audit_axioms LIFTRVSail.Bridge.extract_update_disjoint
+#audit_axioms LIFTRVSail.Bridge.extract_update_same
+#audit_axioms LIFTRVSail.Bridge.legalize_mstatus_mpp
+#audit_axioms LIFTRVSail.Bridge.legalize_mstatus_mprv
+#audit_axioms LIFTRVSail.Bridge.legalize_tvec_mode
+#audit_axioms LIFTRVSail.Bridge.readReg_setReg_same
+#audit_axioms LIFTRVSail.Bridge.Rel.write1
+#audit_axioms LIFTRVSail.Bridge.Rel.writeCsr
+#audit_axioms LIFTRVSail.Bridge.csr_readReg_apply
+#audit_axioms LIFTRVSail.Bridge.csr_name_mstatus'
+#audit_axioms LIFTRVSail.Bridge.csr_name_mstatush'
+#audit_axioms LIFTRVSail.Bridge.Rel.exception_handler_mret
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_rdCsr_mstatus
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_priv
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_csrOK
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_rdCsr_chk
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_wrCsr_chk
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_xret_of
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_xret
+-- Sail's execute on each CSR and system instruction is its term run on Sail (ISemSailSys.lean); the old
+-- theorems over semOf with the new rows; Arch = Sail on the CSR and system instructions (ISemSailTerms.lean)
+#audit_axioms LIFTRVSail.Bridge.Rel.readReg_priv
+#audit_axioms LIFTRVSail.Bridge.Rel.readReg_mstatus
+#audit_axioms LIFTRVSail.Bridge.privToSail_user
+#audit_axioms LIFTRVSail.Bridge.privToSail_supervisor
+#audit_axioms LIFTRVSail.Bridge.privToSail_machine
+#audit_axioms LIFTRVSail.Bridge.sail_csrop_CSRRW_beq
+#audit_axioms LIFTRVSail.Bridge.sail_csrop_CSRRS_beq
+#audit_axioms LIFTRVSail.Bridge.sail_csrop_CSRRC_beq
+#audit_axioms LIFTRVSail.Bridge.bv_zero_eq
+#audit_axioms LIFTRVSail.Bridge.sail_regidx_beq_zreg
+#audit_axioms LIFTRVSail.Bridge.Rel.writeCsr_eq
+#audit_axioms LIFTRVSail.Bridge.sail_sem_ECALL
+#audit_axioms LIFTRVSail.Bridge.sail_sem_EBREAK
+#audit_axioms LIFTRVSail.Bridge.sail_sem_SRET
+#audit_axioms LIFTRVSail.Bridge.sail_sem_WFI
+#audit_axioms LIFTRVSail.Bridge.sail_sem_FENCEI
+#audit_axioms LIFTRVSail.Bridge.sail_sem_FENCE_TSO
+#audit_axioms LIFTRVSail.Bridge.sail_sem_FENCEI_RESERVED
+#audit_axioms LIFTRVSail.Bridge.sail_sem_FENCE_RESERVED
+#audit_axioms LIFTRVSail.Bridge.sail_sem_ILLEGAL
+#audit_axioms LIFTRVSail.Bridge.sail_sem_MRET
+#audit_axioms LIFTRVSail.Bridge.sail_sem_CSRRW
+#audit_axioms LIFTRVSail.Bridge.sail_sem_CSRRS
+#audit_axioms LIFTRVSail.Bridge.sail_sem_CSRRC
+#audit_axioms LIFTRVSail.Bridge.sail_sem_CSRRWI
+#audit_axioms LIFTRVSail.Bridge.sail_sem_CSRRSI
+#audit_axioms LIFTRVSail.Bridge.sail_sem_CSRRCI
+#audit_axioms LIFTRVSail.Bridge.accessOK_ECALL
+#audit_axioms LIFTRVSail.Bridge.accessOK_EBREAK
+#audit_axioms LIFTRVSail.Bridge.accessOK_SRET
+#audit_axioms LIFTRVSail.Bridge.accessOK_WFI
+#audit_axioms LIFTRVSail.Bridge.accessOK_FENCEI
+#audit_axioms LIFTRVSail.Bridge.accessOK_FENCE_TSO
+#audit_axioms LIFTRVSail.Bridge.accessOK_MRET
+#audit_axioms LIFTRVSail.Bridge.accessOK_FENCEI_RESERVED
+#audit_axioms LIFTRVSail.Bridge.accessOK_FENCE_RESERVED
+#audit_axioms LIFTRVSail.Bridge.accessOK_ILLEGAL
+#audit_axioms LIFTRVSail.Bridge.accessOK_CSRRW
+#audit_axioms LIFTRVSail.Bridge.accessOK_CSRRS
+#audit_axioms LIFTRVSail.Bridge.accessOK_CSRRC
+#audit_axioms LIFTRVSail.Bridge.accessOK_CSRRWI
+#audit_axioms LIFTRVSail.Bridge.accessOK_CSRRSI
+#audit_axioms LIFTRVSail.Bridge.accessOK_CSRRCI
+#audit_axioms LIFTRVSail.Bridge.sysKind_semOf
+#audit_axioms LIFTRVSail.Bridge.exec_sys
 -- the class with traps, its step (retire or trap), run, engines and end to end, to the program's end
 -- (ClassIMT.lean)
 #audit_axioms LIFTRVSail.Bridge.arch_vmem_read_err

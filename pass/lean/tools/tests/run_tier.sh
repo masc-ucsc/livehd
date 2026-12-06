@@ -19,10 +19,10 @@
 #          engine_lockstep_test.sh: the harness's control on both orders, the self-tests with arch
 #          under test, whole runs by each path lift_run takes, the selector's refusal), the bridge's
 #          generated register lemmas and its text (lift_bridge_gen: bridge_test.sh
-#          --text-only), LIFT's ISem terms of RV32I and M against Arch, run as compiled code on random
-#          states (lift_isem: isem_test.sh: isem_random built natively, the 46 terms, semOf's
-#          dispatch, four wrong pairs that must be caught, a wrong term the proof step must
-#          refuse), the Lean-only checks
+#          --text-only), LIFT's ISem terms of RV32I, M and the CSR and system instructions against
+#          Arch, run as compiled code on random states (lift_isem: isem_test.sh: isem_random built
+#          natively, the 62 terms, semOf's dispatch, six wrong pairs that must be caught, a wrong
+#          term the proof step must refuse), the Lean-only checks
 #          (image_check: program images; engine_examples: every engine
 #          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
 #          of the malformed ones; engine_example: formats/engine.md's worked example on every route
@@ -196,10 +196,10 @@ run_test lift_engine_lockstep '^PASS engine_lockstep: ' env NATROOT="$LIFT_NATRO
   bash "$SR/tests/engine_lockstep_test.sh" "$OUT/out_lift_engine"
 # LIFT route 1's bridge (Arch = Sail on ClassI): its generated register lemmas and its text
 run_test lift_bridge_gen '^PASS bridge_test: ' bash "$SR/tests/bridge_test.sh" "$OUT/lift_bridge_gen" --text-only
-# LIFT's ISem terms of RV32I and M (milestone G1), made from Arch by isem_table and proved equal to
-# Arch.execute when .build-proj.sh builds them: isem_random built natively, each term against
-# Arch.execute on random machines, semOf's dispatch, the controls (four wrong pairs; a wrong term
-# the proof step must refuse)
+# LIFT's ISem terms of RV32I, M and the CSR and system instructions (milestone G1, widened in M4),
+# made from Arch by isem_table and proved equal to Arch.execute when .build-proj.sh builds them:
+# isem_random built natively, each term against Arch.execute on random machines, semOf's dispatch,
+# the controls (six wrong pairs; a wrong term the proof step must refuse)
 run_test lift_isem '^PASS isem_test: ' env NATROOT="$LIFT_NATROOT" bash "$SR/tests/isem_test.sh" "$OUT/out_lift_isem"
 for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
          residual_opt_check residual_inc_check stim_tab_check ckpt_check image_check; do

@@ -30,13 +30,19 @@ and others, so a generator would give each of them a proved simulator.
   sub, mul, and, or, xor, not, udiv, urem, sdiv, srem, the three high products, the three shifts,
   zero and sign extension, extract, concatenation, `ofBool`, `ite`, and on Booleans `eq`, `ult`,
   `slt`, `bit`, and, or, not.
-- **Statements** `Stmt S C Γ`: register write, next-pc write, CSR write (an extension point, unused
-  by RV32I and M), a branch, a load of `n` bytes (binds its value), a store of `n` bytes, retire,
-  trap with a cause and a value. Each effect names the rest of the instruction.
+- **Statements** `Stmt S C Γ`: register write, next-pc write, CSR write at a literal number, a
+  branch, a load of `n` bytes (binds its value), a store of `n` bytes, retire, trap with a cause and a
+  value. Each effect names the rest of the instruction.
+- **The system part** (milestone M4, CSR and system instructions; constructors added after the old
+  ones, which keep their meaning): the privilege `Expr.priv` and the CSR access check `Expr.csrOK`; a
+  CSR read and write at a computed number (`Stmt.rdcsr`, which binds the value, and `Stmt.wrcsr`,
+  reached only where the interface's check passes: `Stmt.AccessOK`); the return from a trap handler
+  (`Stmt.xret`, which binds the pc to resume at); and the outcomes `illegal`, `wait` and `trapAt` (a
+  trap with a cause and no value at a pc).
 - **Meaning:** `Expr.eval` and `Stmt.exec`, on any state `σ` with an interface `Iface S C σ`: pc,
   fall-through pc and its update, register read and write, memory read and write (each may fault),
-  CSR read and write. Expressions read the state before the instruction; effects change the
-  current state.
+  CSR read and write, the privilege, the CSR access check, the trap return. Expressions read the
+  state before the instruction; effects change the current state.
 - **Parameters:** `Sig` holds the ISA's widths (RV32: `LIFTRV.isemSig`, 32/5/12); `C` is its type
   of trap causes.
 - **Route 2:** its expression language `IExpr` is a fragment of `Expr`. `IExpr.toISem` and
@@ -63,8 +69,10 @@ constructors.
 
 ### What G1 produced for RISC-V
 
-- 46 terms: RV32I's base integer instructions (ClassI of the Sail proofs) and M. They build, with
-  their 46 proofs, the table, `semOf` and its proof, in about 19 s.
+- 62 terms: RV32I's base integer instructions (ClassI of the Sail proofs), M, and since M4 the CSR
+  and system instructions (CSRRW, CSRRS, CSRRC and their immediate forms, ECALL, EBREAK, MRET, SRET,
+  WFI, FENCE.I, FENCE.TSO, the reserved fences, ILLEGAL). They build, with their proofs, the table,
+  `semOf` and its proof, in about 12 s.
 - Each theorem holds for every machine and every field value, with no assumption. The terms keep
   every case `Arch` has: a jump to a target with bit 1 set while `misa.C` is off traps; loads and
   stores check alignment, then go through the platform (RAM, ROM, CLINT, HTIF, or an access fault)
@@ -80,11 +88,7 @@ constructors.
   - about `Arch`'s helpers (`LIFTRVSail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
     `bool_to_bits`, `shift_right_arith`, and the four quotient and remainder formulas of Sail
     RISC-V's DIV, DIVU, REM, REMU (on `Int`, with Sail's division by zero and its clamp).
-- Not covered (`semOf` gives `none`): CSR instructions, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I,
-  FENCE.TSO, the reserved fences, illegal and compressed instructions. They need what `ISem` does
-  not have yet: a statement that reads the current state (a CSR write returns the legalized value,
-  read back), and outcomes other than a trap with a value (`MRET`'s return, ECALL's trap without a
-  value, WFI's wait).
+- Not covered (`semOf` gives `none`): compressed instructions (M4: C).
 
 ## G2 (done): the bridge to Sail through `ISem`
 

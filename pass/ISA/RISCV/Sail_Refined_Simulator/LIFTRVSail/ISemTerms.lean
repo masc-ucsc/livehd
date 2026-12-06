@@ -1,22 +1,24 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1: the `ISem` term of each RV32I and M instruction, read off `Arch`
+# LIFT route 1: the `ISem` term of each RV32I, M, CSR and system instruction, read off `Arch`
 
-The table below lists 46 instruction kinds: the base integer ones of the proofs to Sail
+The table below lists 62 instruction kinds: the base integer ones of the proofs to Sail
 (`Bridge/Exec.lean`, `classI`: LUI, AUIPC, JAL, JALR, the six branches, the five loads, the three
-stores, the immediate and register operations with the shifts, FENCE) and the eight of M. Each
-row gives a kind's fields and the `Arch` instruction they make. It is not a term: the command
+stores, the immediate and register operations with the shifts, FENCE), the eight of M, and since
+milestone M4 the 16 CSR and system ones (CSRRW, CSRRS, CSRRC and their immediate forms, ECALL, EBREAK,
+MRET, SRET, WFI, FENCE.I, FENCE.TSO, FENCE.I and FENCE with reserved fields, ILLEGAL). Each row gives a
+kind's fields and the `Arch` instruction they make. It is not a term: the command
 `isem_table` (`pass/ISA/Shared/LIFT/ISemReify.lean`) reads `Arch.execute`'s definition of each
 row and adds:
 - `sem_<NAME>`, the kind's `ISem` term, over its fields;
 - `sem_<NAME>.eq`: `Arch.execute m (instr) = archRun sem_<NAME> env m`, for every value of the
   fields and every machine, proved in the kernel. It has no assumption: the terms cover every
   case `Arch` has (a jump to a target with bit 1 set while C is off, misaligned loads and stores,
-  faulting accesses and the devices through the interface, division by zero);
-- `archTable`, the 46 rows, each with its term and its proof;
-- `semOf i`, the term and the fields of an instruction `i` (`none` for every other instruction:
-  CSR instructions, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, the reserved fences,
-  illegal and compressed instructions), and `semOf.sound`.
+  faulting accesses and the devices through the interface, division by zero; a CSR access the check
+  refuses, every privilege);
+- `archTable`, the 62 rows, each with its term and its proof;
+- `semOf i`, the term and the fields of an instruction `i` (`none` for the compressed ones and the
+  RV64 load LWU, never decoded), and `semOf.sound`.
 
 No term is written by hand. A change to `Arch` that changes an instruction's meaning changes its
 term, or breaks this module if the reifier cannot read it.
@@ -74,8 +76,25 @@ isem_table archReify archTable semOf : execute where
   | DIVU (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .DIV rs2 rs1 rd true
   | REM (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .REM rs2 rs1 rd false
   | REMU (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .REM rs2 rs1 rd true
+  | CSRRW (csr : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .CSRReg csr rs1 rd .CSRRW
+  | CSRRS (csr : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .CSRReg csr rs1 rd .CSRRS
+  | CSRRC (csr : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .CSRReg csr rs1 rd .CSRRC
+  | CSRRWI (csr : BitVec 12) (imm : BitVec 5) (rd : BitVec 5) => .CSRImm csr imm rd .CSRRW
+  | CSRRSI (csr : BitVec 12) (imm : BitVec 5) (rd : BitVec 5) => .CSRImm csr imm rd .CSRRS
+  | CSRRCI (csr : BitVec 12) (imm : BitVec 5) (rd : BitVec 5) => .CSRImm csr imm rd .CSRRC
+  | ECALL => .ECALL
+  | EBREAK => .EBREAK
+  | MRET => .MRET
+  | SRET => .SRET
+  | WFI => .WFI
+  | FENCEI => .FENCEI
+  | FENCE_TSO => .FENCE_TSO
+  | FENCEI_RESERVED (imm : BitVec 12) (rs : BitVec 5) (rd : BitVec 5) => .FENCEI_RESERVED imm rs rd
+  | FENCE_RESERVED (fm : BitVec 4) (pred : BitVec 4) (succ : BitVec 4) (rs : BitVec 5) (rd : BitVec 5) =>
+      .FENCE_RESERVED fm pred succ rs rd
+  | ILLEGAL (w : BitVec 32) => .ILLEGAL w
 
-/-- `Arch.execute` on any of the 46 instruction kinds is the instruction's `ISem` term run on
+/-- `Arch.execute` on any of the 62 instruction kinds is the instruction's `ISem` term run on
 `Arch`'s machine: the outcome as Sail's `ExecutionResult`, and the same machine. -/
 theorem execute_eq_isem {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType} (h : semOf i = some x)
     (m : Machine) : execute m i = archRun x.t x.env m :=

@@ -62,9 +62,14 @@ serve every instruction (the design and the next milestones: `../Generator/READM
 - **Statements** (`Stmt S C Γ`): write a register, set the next pc, write a CSR, branch, load or
   store `n` bytes (a fault traps with the fault and the address), retire, trap with a cause and a
   value.
+- **The system part** (milestone M4, CSR and system instructions): the privilege and the CSR access
+  check as expressions; a CSR read and write at a computed number (`rdcsr` binds the value; both only
+  where the check passes, `Stmt.AccessOK`); the return from a trap handler (`xret`, binds the pc);
+  the outcomes `illegal`, `wait`, and a trap with no value (`trapAt`).
 - **Meaning:** `Expr.eval`, `Stmt.exec`, `Stmt.run` on any state `σ` with an interface
-  (`Iface S C σ`: pc, fall-through pc and its update, registers, memory, CSRs). Expressions read the
-  state before the instruction; effects change the current state.
+  (`Iface S C σ`: pc, fall-through pc and its update, registers, memory, CSRs, the privilege, the CSR
+  access check, the trap return). Expressions read the state before the instruction; effects change
+  the state.
 - **Tables:** `Inst` (a term with its fields' values) and `Entry` (a row: a name, a term, how the
   fields make the model's instruction, and the proof that the model's step is the term).
 - **Theorems** (gated in `Audit.lean`): `Env.get_cons_here`, `Env.get_cons_there`, `Stmt.run_eq`,

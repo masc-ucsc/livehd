@@ -22,9 +22,9 @@ The configuration (`BridgeConfig`) names:
 
 **The proof** (`isem_bridge cfg`, a tactic, on a goal `model s instr = run t env s` with the
 hypotheses in context) is G1's: both sides are simplified with the same set (the configuration's,
-the instances above, the hypotheses, and `ISem`'s meaning with the term unfolded), every `if` is
-split on, every remaining memory call is case-split on its result, and each case closes by
-reflexivity. Nothing is trusted: the kernel checks the proof, and a wrong term leaves a case open,
+the instances above, the hypotheses, and `ISem`'s meaning with the term unfolded), the privilege is
+cased on where a branch reads it (`Config.privRead`, milestone M4), every `if` is split on, every
+remaining memory call is case-split on its result, and each case closes by reflexivity. Nothing is trusted: the kernel checks the proof, and a wrong term leaves a case open,
 which fails the tactic (`#isem_bridge_refuses` is the control that checks this on wrong pairings).
 
 `isem_unfold` unfolds the terms in a goal, for proofs about a term's structure (RISC-V: that every
@@ -96,6 +96,11 @@ partial def bridgeLoop (cfg : BridgeConfig) (names : Array Name) (extra : Array 
   let ctx ← g.withContext <| mkBridgeCtx names extra hyps
   let simps := #[← Simp.getSimprocs]
   let (some g, _) ← g.withContext <| simpTarget g ctx simps | return
+  -- a branch on the privilege (`Config.privRead`): case on it first, as `proveLoop` does
+  if let some pr ← g.withContext do privBranch? cfg.toConfig (← instantiateMVars (← g.getType)) then
+    if let some gs ← privCasesGoals cfg.toConfig g pr then
+      for sg in gs do bridgeLoop cfg names extra sg
+      return
   if let some (s₁, s₂) ← splitIfTarget? g then
     bridgeLoop cfg names extra s₁.mvarId
     bridgeLoop cfg names extra s₂.mvarId

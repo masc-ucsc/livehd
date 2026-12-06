@@ -24,16 +24,24 @@ The term and the proof are both made by the program. No term is written by hand.
    `Stmt.store`: the call is replaced by its success value (a new variable, or a new state) and
    the rest is read in turn. The fault case is the statement's own: a trap with the fault and the
    address.
-4. What is left is a leaf: the result (retire, or a trap with a value and a cause) and the state as
-   a chain of writes (`Config.regWrite`, `Config.pcWrite`) on the current state. The chain becomes
-   `wreg` and `setpc` statements, in order.
+4. What is left is a leaf: the result (retire, or a trap with a value and a cause; with
+   `Config.toResult`, also illegal, wait, or a trap with no value) and the state as a chain of writes
+   (`Config.regWrite`, `Config.pcWrite`) on the current state. The chain becomes `wreg` and `setpc`
+   statements, in order.
+6. The system part (milestone M4), when the configuration names it: a `match` on the privilege before
+   the instruction (`Config.privRead`) becomes `ite`s on `Expr.priv`, one per privilege
+   (`Config.privCases`), each side read under that privilege; a comparison of the privilege with one is
+   `eq priv`; the model's CSR access check (`Config.csrCheck`) is `Expr.csrOK`; a CSR read at a computed
+   number becomes `rdcsr` (the value a new variable), a CSR write `wrcsr`, and the model's return from a
+   trap handler (`Config.xretCall`) `xret` (the pc a new variable).
 5. Values become `Expr` nodes, operator by operator. A subterm with no free variable is a
    constant. A field or a loaded value is a variable. A read of the state before the instruction is
    `pc`, `npc`, `reg` or `csr`.
 
 **How the proof is made.** Both sides are simplified with the same simp set, and with the
-definitions of `ISem`'s meaning. Then every `if` is split on (`splitIfTarget?`), every memory call
-is case-split on its result, and each case closes by reflexivity. If the term were wrong, a case
+definitions of `ISem`'s meaning. Then, where a branch reads the privilege, the proof cases on it
+first (`privCasesGoals`, through a proved disjunction); every `if` is split on (`splitIfTarget?`),
+every memory call is case-split on its result, and each case closes by reflexivity. If the term were wrong, a case
 would not close and the command would fail: the program is not trusted, Lean checks the proof.
 
 The reifier knows nothing of RISC-V. An ISA gives it a `Config`: its widths, its cause type, its
@@ -84,6 +92,27 @@ structure Config where
   /-- the retire result, and the trap constructor (its value, then its cause) -/
   retire : Name
   trap : Name
+  /-- the system part (milestone M4). The privilege read (a projection of the state) and the number
+  `Iface.priv` gives each of its constructors: a `match` on the privilege before the instruction becomes
+  `ite`s on `Expr.priv`, and the proofs case on the privilege. -/
+  privRead : Name := .anonymous
+  privCases : Array (Name × Nat) := #[]
+  /-- the model's CSR access check, recognized against `Iface.csrOK` -/
+  csrCheck : Name := .anonymous
+  /-- the model's CSR read `f s csr` (a value) and its positions of the state and the number -/
+  csrRead : Name := .anonymous
+  csrReadArgs : Nat × Nat := (0, 1)
+  /-- the model's CSR write `f s csr v` (a pair: a value the instruction ignores, and the new state) and
+  its positions of the state, the number and the value -/
+  csrWrite : Name := .anonymous
+  csrWriteArgs : Nat × Nat × Nat := (0, 1, 2)
+  /-- the model's return from a trap handler (a pair: the pc to resume at, and the new state),
+  recognized against `Iface.xret`, and its position of the state -/
+  xretCall : Name := .anonymous
+  xretState : Nat := 0
+  /-- the model's result of an `Outcome` (`toResult : Outcome cause xlen → result`): the leaves beyond
+  retire and trap (`illegal`, `wait`, `trapAt`) are recognized through it -/
+  toResult : Name := .anonymous
   deriving Inhabited
 
 /-! ## Simplification -/
@@ -137,6 +166,72 @@ partial def findCall (head : Name) (e : Expr) : Option Expr :=
     | .mdata _ b => findCall head b
     | _ => none
 
+/-- The first application of `head` that satisfies `p` (outside binders, with no loose bound variable). -/
+partial def findCallWhere (head : Name) (p : Expr → Bool) (e : Expr) : Option Expr :=
+  if e.getAppFn.isConstOf head && !e.hasLooseBVars && p e then some e
+  else match e with
+    | .app f a => (findCallWhere head p f).orElse fun _ => findCallWhere head p a
+    | .mdata _ b => findCallWhere head p b
+    | _ => none
+
+/-- The first read of the privilege (`cfg.privRead x`) in a branch condition or a `match` discriminant
+of `e` (outside binders and outside the model's CSR check, which reads it too): what the proofs case
+on (`proveLoop`). -/
+partial def privBranch? (cfg : Config) (e : Expr) : MetaM (Option Expr) := do
+  if cfg.privRead.isAnonymous then return none
+  let rec findRead (x : Expr) : Option Expr :=
+    if !cfg.csrCheck.isAnonymous && x.getAppFn.isConstOf cfg.csrCheck then none
+    else if x.isAppOfArity cfg.privRead 1 && !x.hasLooseBVars then some x
+    else match x with
+      | .app f a => (findRead f).orElse fun _ => findRead a
+      | .mdata _ b => findRead b
+      | _ => none
+  let rec go (x : Expr) : MetaM (Option Expr) := do
+    if x.isAppOfArity ``ite 5 || x.isAppOfArity ``dite 5 then
+      if let some r := findRead (x.getArg! 1) then return some r
+    if let some ma ← matchMatcherApp? x then
+      for d in ma.discrs do
+        if let some r := findRead d then return some r
+    match x with
+    | .app f a => if let some r ← go f then return some r else go a
+    | .mdata _ b => go b
+    | _ => return none
+  go e
+
+/-- Case on the privilege read `pr` in the goal `g`: one goal per constructor of `privCases`, each with
+the hypothesis `pr = c`, which the proof's `simp` then rewrites with (the matches reduce, and so do the
+term's tests of `Expr.priv`). Through a proved disjunction, not by generalizing `pr`: `simp` leaves an
+`if`'s decision procedure stated on the condition before rewriting, which generalizing would make
+ill-typed. `none` when the goal already has such a hypothesis (no second split). -/
+def privCasesGoals (cfg : Config) (g : MVarId) (pr : Expr) : MetaM (Option (List MVarId)) := g.withContext do
+  for h in (← getLCtx) do
+    if let some (_, l, _) := h.type.eq? then
+      if l == pr then return none
+  let eqs ← cfg.privCases.toList.mapM fun (c, _) => mkEq pr (mkConst c)
+  let some last := eqs.getLast? | return none
+  let disj := (eqs.dropLast).foldr (fun a b => mkOr a b) last
+  -- the disjunction, by cases on the privilege in a goal of its own
+  let pf ← mkFreshExprMVar disj
+  let (fvs, g1) ← pf.mvarId!.generalize #[{ expr := pr, xName? := `p }]
+  for sg in ← g1.cases fvs[0]! do
+    let ctx ← Simp.mkContext (simpTheorems := #[← (({} : SimpTheorems).addConst ``eq_self_iff_true >>=
+      (·.addConst ``true_or) >>= (·.addConst ``or_true))])
+    let (r, _) ← simpTarget sg.mvarId ctx #[← Simp.getSimprocs]
+    if r.isSome then throwError "isem_reify: could not prove the privilege's cases"
+  let g ← g.assert `hp disj (← instantiateMVars pf)
+  let (h, g) ← g.intro1
+  -- split the disjunction: `pr = c₁`, then `pr = c₂`, …
+  let rec split (h : FVarId) (g : MVarId) (n : Nat) : MetaM (List MVarId) := do
+    if n ≤ 1 then return [g]
+    let gs ← g.cases h
+    let some l := gs[0]? | throwError "isem_reify: privilege cases"
+    let some r := gs[1]? | throwError "isem_reify: privilege cases"
+    let some hl := l.fields[0]? | throwError "isem_reify: privilege cases"
+    let some hr := r.fields[0]? | throwError "isem_reify: privilege cases"
+    let _ := hl
+    return l.mvarId :: (← split hr.fvarId! r.mvarId (n - 1))
+  return some (← split h g eqs.length)
+
 /-! ## Building terms -/
 
 /-- What the reifier knows while it reads one instruction. -/
@@ -188,6 +283,42 @@ def mkS (c : Name) (args : Array Expr) : M Expr := do
 def bvWidth (t : Expr) : MetaM (Option Expr) := do
   let t ← whnfR t
   if t.isAppOfArity ``BitVec 1 then return some t.appArg! else return none
+
+/-- Is `x` the privilege of the state before the instruction (`privRead s0`, or of a projection of it)? -/
+def isPrivRead (ctx : Ctx) (x : Expr) : Bool :=
+  !ctx.cfg.privRead.isAnonymous && x.isAppOfArity ctx.cfg.privRead 1 &&
+    (let y := x.appArg!; y == ctx.s0 || (y.isApp && y.getAppNumArgs == 1 && y.appArg! == ctx.s0))
+
+/-- The number `Iface.priv` gives the privilege constructor `b`, if `b` is one. -/
+def privNum? (ctx : Ctx) (b : Expr) : Option Nat :=
+  if b.isConst then (ctx.cfg.privCases.find? (·.1 == b.constName!)).map (·.2) else none
+
+/-- `Expr.priv` compared with the number of a privilege. -/
+def mkPrivEq (n : Nat) : M Expr := do
+  let ctx ← read
+  let xl := mkApp (mkConst ``LIFT.ISem.Sig.xlen) ctx.S
+  let lit := mkApp2 (mkConst ``BitVec.ofNat) xl (mkRawNatLit n)
+  mkE ``LIFT.ISem.Expr.eq #[xl, ← mkE ``LIFT.ISem.Expr.priv #[], ← mkE ``LIFT.ISem.Expr.const #[xl, lit]]
+
+/-- `a` and `b` compared, when one is the privilege before the instruction and the other a privilege. -/
+def privEq? (a b : Expr) : M (Option Expr) := do
+  let ctx ← read
+  if isPrivRead ctx a then if let some n := privNum? ctx b then return some (← mkPrivEq n)
+  if isPrivRead ctx b then if let some n := privNum? ctx a then return some (← mkPrivEq n)
+  return none
+
+/-- The first `match` on the privilege before the instruction in `e` (outside binders): its
+discriminant. -/
+partial def findPrivMatch (e : Expr) : M (Option Expr) := do
+  let ctx ← read
+  if ctx.cfg.privRead.isAnonymous then return none
+  if let some ma ← matchMatcherApp? e then
+    for d in ma.discrs do
+      if isPrivRead ctx d then return some d
+  match e with
+  | .app f a => if let some d ← findPrivMatch f then return some d else findPrivMatch a
+  | .mdata _ b => findPrivMatch b
+  | _ => return none
 
 /-! ## Expressions -/
 
@@ -249,7 +380,9 @@ partial def reifyE (e : Expr) : M Expr := do
     let some v ← bvWidth (← inferType args[5]!) | failE e
     mkE ``LIFT.ISem.Expr.concat #[w, v, ← reifyE args[4]!, ← reifyE args[5]!]
   | some ``BitVec.ofBool, 1 => mkE ``LIFT.ISem.Expr.ofBool #[← reifyE args[0]!]
-  | some ``BEq.beq, 4 => cmp ``LIFT.ISem.Expr.eq args[2]! args[3]!
+  | some ``BEq.beq, 4 => do
+    if let some p ← privEq? args[2]! args[3]! then return p
+    cmp ``LIFT.ISem.Expr.eq args[2]! args[3]!
   | some ``BitVec.ult, 3 => cmp ``LIFT.ISem.Expr.ult args[1]! args[2]!
   | some ``BitVec.slt, 3 => cmp ``LIFT.ISem.Expr.slt args[1]! args[2]!
   | some ``BitVec.getLsbD, 3 => do
@@ -261,7 +394,22 @@ partial def reifyE (e : Expr) : M Expr := do
   | some ``ite, 5 => do
     let t ← if let some w := w? then pure (tyBv w) else if isBool then pure tyBool else failE e
     mkE ``LIFT.ISem.Expr.ite #[t, ← reifyP args[1]!, ← reifyE args[3]!, ← reifyE args[4]!]
-  | _, _ => reifyLeaf e w?
+  | _, _ => do
+    if isBool && !ctx.cfg.csrCheck.isAnonymous && e.getAppFn.isConstOf ctx.cfg.csrCheck then
+      return ← reifyCsrOK e
+    reifyLeaf e w?
+
+/-- The model's CSR access check on the state before the instruction, as `Expr.csrOK`: recognized by
+unifying it with `Iface.csrOK s0 ?c ?w`. -/
+partial def reifyCsrOK (e : Expr) : M Expr := do
+  let ctx ← read
+  let σ ← inferType ctx.s0
+  let cw := mkApp (mkConst ``LIFT.ISem.Sig.cw) ctx.S
+  let c ← mkFreshExprMVar (mkApp (mkConst ``BitVec) cw)
+  let w ← mkFreshExprMVar (mkConst ``Bool)
+  let pat := mkAppN (mkConst ``LIFT.ISem.Iface.csrOK) #[ctx.S, ctx.C, σ, ctx.I, ctx.s0, c, w]
+  unless ← isDefEq e pat do failE e
+  mkE ``LIFT.ISem.Expr.csrOK #[← reifyE (← instantiateMVars c), ← reifyE (← instantiateMVars w)]
 
 /-- A read of the state before the instruction. -/
 partial def reifyLeaf (e : Expr) (w? : Option Expr) : M Expr := do
@@ -290,6 +438,7 @@ partial def reifyP (p : Expr) : M Expr := do
     if t.isConstOf ``Bool && b.isConstOf ``Bool.true then reifyE a
     else if t.isConstOf ``Bool && b.isConstOf ``Bool.false then mkE ``LIFT.ISem.Expr.bnot #[← reifyE a]
     else do
+      if let some q ← privEq? a b then return q
       let some w ← bvWidth t | failE p
       mkE ``LIFT.ISem.Expr.eq #[w, ← reifyE a, ← reifyE b]
   | some ``Not, #[q] => mkE ``LIFT.ISem.Expr.bnot #[← reifyP q]
@@ -329,6 +478,19 @@ partial def symExec (e : Expr) (depth : Nat := 0) : M Expr := do
   let symExec (e : Expr) : M Expr := symExec e (depth + 1)
   let e ← simpE cfg.simp e
   trace[isem.reify] "symExec{indentExpr e}"
+  -- a `match` on the privilege: one branch per privilege (`privCases`), the last one the final `else`
+  if let some d ← findPrivMatch e then
+    trace[isem.reify] "privilege split on{indentExpr d}"
+    let mut branches : Array Expr := #[]
+    for (ctor, _) in cfg.privCases do
+      let eq ← mkEq d (mkConst ctor)
+      let ek ← withLocalDeclD `h eq fun h => simpE cfg.simp e #[h]
+      branches := branches.push (← symExec ek)
+    let some last := branches.back? | throwError "isem_reify: no privilege cases in the configuration"
+    let mut t := last
+    for i in (List.range (cfg.privCases.size - 1)).reverse do
+      t ← mkS ``LIFT.ISem.Stmt.ite #[← mkPrivEq cfg.privCases[i]!.2, branches[i]!, t]
+    return t
   -- a branch
   if let some c ← findStmtIte e then
     trace[isem.reify] "branch on{indentExpr c}"
@@ -369,6 +531,54 @@ partial def symExec (e : Expr) (depth : Nat := 0) : M Expr := do
       let e' := e.replace fun x => if x == call then some pair else none
       let k ← withReader (fun c => { c with cur := s' }) (symExec e')
       mkS ``LIFT.ISem.Stmt.store #[n, aI, dI, k]
+  -- a CSR read at a computed number (a literal one is an expression, `reifyLeaf`): the model's read is
+  -- a pure value; it becomes `rdcsr` and the rest sees it as a new variable
+  if !cfg.csrRead.isAnonymous then
+    let (si, ni) := cfg.csrReadArgs
+    if let some call := findCallWhere cfg.csrRead (fun c => (c.getArg! ni).hasFVar) e then
+      let args := call.getAppArgs
+      unless args[si]! == ctx.cur do throwError "isem_reify: a CSR read of another state:{indentExpr call}"
+      let cI ← reifyE args[ni]!
+      let vty ← inferType call
+      let some w ← bvWidth vty | throwError "isem_reify: a CSR read that is not a bit vector:{indentExpr call}"
+      return ← withLocalDeclD `v vty fun v => do
+        let e' := e.replace fun x => if x == call then some v else none
+        let k ← withReader (fun c => { c with vars := #[v] ++ c.vars, tys := #[tyBv w] ++ c.tys }) (symExec e')
+        mkS ``LIFT.ISem.Stmt.rdcsr #[cI, k]
+  -- a CSR write: the model returns a value (unused) and the new state; it becomes `wrcsr`
+  if !cfg.csrWrite.isAnonymous then
+    if let some call := findCall cfg.csrWrite e then
+      let args := call.getAppArgs
+      let (si, ni, vi) := cfg.csrWriteArgs
+      unless args[si]! == ctx.cur do throwError "isem_reify: a CSR write to another state:{indentExpr call}"
+      let cI ← reifyE args[ni]!
+      let vI ← reifyE args[vi]!
+      let pty ← whnfR (← inferType call)
+      unless pty.isAppOfArity ``Prod 2 do throwError "isem_reify: a CSR write that is not a pair:{indentExpr call}"
+      return ← withLocalDeclD `b (pty.getArg! 0) fun b => withLocalDeclD `s (pty.getArg! 1) fun s' => do
+        let pair := mkAppN (mkConst ``Prod.mk pty.getAppFn.constLevels!) #[pty.getArg! 0, pty.getArg! 1, b, s']
+        let e' := e.replace fun x => if x == call then some pair else none
+        -- the value is not a variable of the context: if the rest used it, reading it fails
+        let k ← withReader (fun c => { c with cur := s' }) (symExec e')
+        mkS ``LIFT.ISem.Stmt.wrcsr #[cI, vI, k]
+  -- the return from a trap handler: the model returns the pc to resume at and the new state; it becomes
+  -- `xret` and the rest sees the pc as a new variable
+  if !cfg.xretCall.isAnonymous then
+    if let some call := findCall cfg.xretCall e then
+      unless call.getAppArgs[cfg.xretState]! == ctx.cur do
+        throwError "isem_reify: a trap return from another state:{indentExpr call}"
+      let σ ← inferType ctx.s0
+      unless ← isDefEq call (mkAppN (mkConst ``LIFT.ISem.Iface.xret) #[ctx.S, ctx.C, σ, ctx.I, ctx.cur]) do
+        throwError "isem_reify: not the interface's trap return:{indentExpr call}"
+      let pty ← whnfR (← inferType call)
+      unless pty.isAppOfArity ``Prod 2 do throwError "isem_reify: a trap return that is not a pair:{indentExpr call}"
+      let some w ← bvWidth (pty.getArg! 0) | throwError "isem_reify: a trap return whose pc is not a bit vector"
+      return ← withLocalDeclD `v (pty.getArg! 0) fun v => withLocalDeclD `s (pty.getArg! 1) fun s' => do
+        let pair := mkAppN (mkConst ``Prod.mk pty.getAppFn.constLevels!) #[pty.getArg! 0, pty.getArg! 1, v, s']
+        let e' := e.replace fun x => if x == call then some pair else none
+        let k ← withReader (fun c => { c with cur := s', vars := #[v] ++ c.vars, tys := #[tyBv w] ++ c.tys })
+          (symExec e')
+        mkS ``LIFT.ISem.Stmt.xret #[k]
   -- a leaf: the result and the state
   unless e.isAppOfArity ``Prod.mk 4 do throwError "isem_reify: not a result:{indentExpr e}"
   let r := e.getArg! 2
@@ -376,6 +586,21 @@ partial def symExec (e : Expr) (depth : Nat := 0) : M Expr := do
   if r.isConstOf cfg.retire then return ← effects st (← mkS ``LIFT.ISem.Stmt.ret #[])
   if r.isAppOfArity cfg.trap 2 then
     return ← effects st (← mkS ``LIFT.ISem.Stmt.trap #[r.getArg! 1, ← reifyE (r.getArg! 0)])
+  -- the system part's outcomes, recognized through the model's result of an outcome
+  if !cfg.toResult.isAnonymous then
+    let xl := mkApp (mkConst ``LIFT.ISem.Sig.xlen) ctx.S
+    let res (o : Expr) : Expr := mkApp (mkConst cfg.toResult) o
+    if ← isDefEq r (res (mkApp2 (mkConst ``LIFT.ISem.Outcome.illegal) ctx.C xl)) then
+      return ← effects st (← mkS ``LIFT.ISem.Stmt.illegal #[])
+    if ← isDefEq r (res (mkApp2 (mkConst ``LIFT.ISem.Outcome.wait) ctx.C xl)) then
+      return ← effects st (← mkS ``LIFT.ISem.Stmt.wait #[])
+    -- a trap with no value: each cause (a constructor of the cause type with no field) in turn
+    if let .inductInfo ind ← getConstInfo cfg.cause then
+      for ctor in ind.ctors do
+        if (← getConstInfoCtor ctor).numFields == 0 then
+          let pc ← mkFreshExprMVar (mkApp (mkConst ``BitVec) xl)
+          if ← isDefEq r (res (mkApp4 (mkConst ``LIFT.ISem.Outcome.trapAt) ctx.C xl (mkConst ctor) pc)) then
+            return ← effects st (← mkS ``LIFT.ISem.Stmt.trapAt #[mkConst ctor, ← reifyE (← instantiateMVars pc)])
   throwError "isem_reify: unknown result:{indentExpr r}"
 
 /-! ## The proof -/
@@ -388,6 +613,12 @@ partial def proveLoop (cfg : Config) (names : Array Name) (g : MVarId) : MetaM U
   let ctx ← g.withContext <| mkCtx names hyps
   let simps := #[← Simp.getSimprocs]
   let (some g, _) ← g.withContext <| simpTarget g ctx simps | return
+  -- a branch on the privilege: case on the privilege first, so that both sides reduce
+  if let some pr ← g.withContext do privBranch? cfg (← instantiateMVars (← g.getType)) then
+    if let some gs ← privCasesGoals cfg g pr then
+      trace[isem.reify] "proof: cases on{indentExpr pr}"
+      for sg in gs do proveLoop cfg names sg
+      return
   if let some (s₁, s₂) ← splitIfTarget? g then
     proveLoop cfg names s₁.mvarId
     proveLoop cfg names s₂.mvarId
@@ -507,6 +738,10 @@ syntax (name := isemTable) "isem_table " ident ident ident " : " term " where" (
   let I := mkCIdent cfg.instr
   let run := mkCIdent cfg.run
   let mut entries : Array Term := #[]
+  -- `semOf`'s alternatives: the rows with no field first (the match compiler's splitter, which `split`
+  -- uses on `semOf`, is slow on a field-less pattern after many others: over 100 s for one), then the
+  -- others, each group in the table's order. The table (`archTable`) keeps the rows' order.
+  let mut altsNoField : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
   let mut alts : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
   let mut eqs : Array Ident := #[]
   for row in rows do
@@ -525,7 +760,9 @@ syntax (name := isemTable) "isem_table " ident ident ident " : " term " where" (
     let nameLit : Term := quote name
     let entry ← `(LIFT.ISem.Entry.mk $nameLit (LIFT.ISem.Stmt.ctx $semId) $semId $instrFn $soundFn)
     entries := entries.push entry
-    alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | $instr => some ⟨_, $semId, $envT⟩))
+    let alt ← `(Lean.Parser.Term.matchAltExpr| | $instr => some ⟨_, $semId, $envT⟩)
+    if fields.isEmpty then altsNoField := altsNoField.push alt else alts := alts.push alt
+  alts := altsNoField ++ alts
   elabCommand (← `(def $tableId : Array (LIFT.ISem.Entry $f $run) := #[$entries,*]))
   elabCommand (← `(def $semOfId (i : $I) : Option (LIFT.ISem.Inst $S $C) :=
     match i with

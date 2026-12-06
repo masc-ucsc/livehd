@@ -2,20 +2,24 @@
 /-
 # `isem_random`: the `ISem` terms against `Arch`, run as compiled code on random states
 
-`LIFTRVSail.ISem.semOf.sound` proves that `Arch.execute` on each of the 46 instruction kinds of
-`archTable` equals its `ISem` term run on `Arch`'s machine. This program checks the executable
-path: it runs both, compiled, on random machines and random fields, and compares the results.
+`LIFTRVSail.ISem.semOf.sound` proves that `Arch.execute` on each of the 62 instruction kinds of
+`archTable` (RV32I and M, and since milestone M4 the CSR and system instructions) equals its `ISem` term
+run on `Arch`'s machine. This program checks the executable path: it runs both, compiled, on random
+machines and random fields, and compares the results.
 
 - **Machines.** Random registers, half of them near interesting addresses (RAM, the HTIF window at
   `tohost`, the CLINT's `mtimecmp` and `mtime`, the ROM, unmapped space, misaligned by 0 to 3);
-  a random pc with random low bits; `misa.C` on or off; random CSRs, HTIF state and memory bytes.
-- **Fields.** Random, of each field's width.
+  a random pc with random low bits; `misa.C` on or off; random CSRs, HTIF state and memory bytes; the
+  privilege Machine (mostly), User, or rarely Supervisor (which `Arch` never reaches, but its terms
+  cover); `mstatus` with random MIE, MPIE, MPP, TW and TSR bits.
+- **Fields.** Random, of each field's width; for the CSR instructions the CSR number is one `Arch` has
+  (accessible or not) half the time.
 - **Compared:** the result (as printed), the pc, `nextPC`, `x1..x31`, every CSR, the privilege,
   `minstret_increment`, the HTIF state, and memory at every address `x[r] + field + k` (every
   register `r`, every field, `k` in 0..7) and at the devices' addresses.
 - **The dispatch:** `semOf` of each row's instruction runs the row's term (compared the same way).
-- **The control:** four wrong pairs (SLT's `Arch` against SLTU's term, ADD against SUB, BEQ against
-  BNE, LW against LH) must each differ on some state.
+- **The control:** six wrong pairs (SLT's `Arch` against SLTU's term, ADD against SUB, BEQ against
+  BNE, LW against LH, CSRRS against CSRRC, MRET against SRET) must each differ on some state.
 
 `isem_random [trials:N] [seed:S]` prints `PASS isem_random: ...` (exit 0) or one `DIFF` line per
 difference and `FAIL isem_random: ...` (exit 1).
@@ -48,6 +52,19 @@ def env : (Γ : List Ty) → R (Env Γ)
   | [] => return .nil
   | .bv w :: Γ => do let v ← bv w; return .cons v (← env Γ)
   | .bool :: Γ => do let v := (← next) % 2 == 1; return .cons v (← env Γ)
+
+/-- CSR numbers `Arch` names: the 27 accessible here, and some it refuses (S-mode, PMP, F, debug). -/
+def csrNums : Array Nat :=
+  #[0x301, 0x300, 0x310, 0x304, 0x344, 0x342, 0x343, 0x340, 0x320, 0xF11, 0xF12, 0xF13, 0xF14, 0xF15, 0x7A0,
+    0x305, 0x341, 0xC00, 0xC01, 0xC02, 0xC80, 0xC81, 0xC82, 0xB00, 0xB02, 0xB80, 0xB82,
+    0x100, 0x180, 0x3A0, 0x3B0, 0x001, 0x7A1, 0x302]
+
+/-- The fields of a CSR instruction: its first field (the CSR number) one of `csrNums` half the time. -/
+def envCsr : (Γ : List Ty) → R (Env Γ)
+  | .bv w :: Γ => do
+    let v ← if (← below 2) == 0 then pure (BitVec.ofNat w csrNums[← below csrNums.size]!) else bv w
+    return .cons v (← env Γ)
+  | Γ => env Γ
 
 /-! ## Random machines -/
 
@@ -90,7 +107,7 @@ def machine : R Machine := do
   let misaC ← below 2
   let misa : BitVec 32 := (0x40001104#32 &&& ~~~4#32) ||| BitVec.ofNat 32 (4 * misaC)
   let csr : LIFTRV.Csr :=
-    { mstatus := (← bv 64) &&& 0x1888#64, misa := misa, mie := ← bv 32, mip := ← bv 32,
+    { mstatus := (← bv 64) &&& 0x601888#64, misa := misa, mie := ← bv 32, mip := ← bv 32,
       mtvec := (← bv 32) &&& ~~~2#32, mscratch := ← bv 32, mepc := ← bv 32, mcause := ← bv 32,
       mtval := ← bv 32, mcountinhibit := (← bv 32) &&& 5#32, mcycle := ← bv 64, minstret := ← bv 64,
       mtime := ← bv 64, mtimecmp := ← bv 64, tselect := ← bv 32 }
@@ -98,7 +115,10 @@ def machine : R Machine := do
     { tohost_base := some (tohost.setWidth 34), tohost := ← bv 64, done := false, exit_code := 0,
       cmd_write := ← bv 1, payload_writes := BitVec.ofNat 4 (← below 3) }
   let seed ← next
-  return { pc := pc, x := fun i => xa[i.val]!, csr := csr, priv := .machine,
+  let pk ← below 8
+  let ps ← below 4
+  let priv : Priv := if pk < 2 then .user else if pk == 2 && ps == 0 then .supervisor else .machine
+  return { pc := pc, x := fun i => xa[i.val]!, csr := csr, priv := priv,
            nextPC := pc + 4#32, minstret_increment := (← below 2) == 1, htif := htif,
            mem := byteAt seed }
 
@@ -161,7 +181,7 @@ def checkRow (e : Entry execute archRun) (trials : Nat) : R (Stats × List Strin
   let mut msgs : List String := []
   for t in List.range trials do
     let m ← machine
-    let fs ← env e.Γ
+    let fs ← if e.name.startsWith "CSRR" then envCsr e.Γ else env e.Γ
     let i := e.instr fs
     let a := execute m i
     let b := archRun e.t fs m
@@ -186,7 +206,7 @@ def caught (a b : Entry execute archRun) (trials : Nat) : R Bool := do
   if h : b.Γ = a.Γ then
     for _ in List.range trials do
       let m ← machine
-      let fs ← env a.Γ
+      let fs ← if a.name.startsWith "CSRR" then envCsr a.Γ else env a.Γ
       let fb : Env b.Γ := h ▸ fs
       if (diff m (offsets fs) (execute m (a.instr fs)) (archRun b.t fb m)).isSome then return true
     return false
@@ -216,7 +236,7 @@ def main (args : List String) : IO UInt32 := do
     total := { runs := total.runs + st.runs, retires := total.retires + st.retires,
                traps := total.traps + st.traps, diffs := total.diffs + st.diffs }
   -- the control
-  let pairs := [("SLT", "SLTU"), ("ADD", "SUB"), ("BEQ", "BNE"), ("LW", "LH")]
+  let pairs := [("SLT", "SLTU"), ("ADD", "SUB"), ("BEQ", "BNE"), ("LW", "LH"), ("CSRRS", "CSRRC"), ("MRET", "SRET")]
   let mut ok := 0
   for (a, b) in pairs do
     match row? a, row? b with

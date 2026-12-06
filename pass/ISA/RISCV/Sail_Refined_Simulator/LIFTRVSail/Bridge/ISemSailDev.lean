@@ -95,6 +95,11 @@ theorem sailSimAcc (s₀ : St) :
     · rw [h.1.sail_wrMem_dev hm, arch_wrMem_dev hm]
       obtain ⟨-, hr, hf⟩ := h.1.mem_write_value_dev hm v
       exact ⟨rfl, hr, h.2.trans hf⟩
+  priv h := (sailSim s₀).priv h
+  csrOK c w h := (sailSim s₀).csrOK c w h
+  rdCsrChk c w h hc := (sailSim s₀).rdCsrChk c w h hc
+  wrCsrChk c v h hc := (sailSim s₀).wrCsrChk c v h hc
+  xret h := (sailSim s₀).xret h
 
 /-- **The simulation theorem with the devices**: `sail_sim` for a term whose loads and stores are
 `MemOK` or `DevOK` where `Arch`'s run reaches them. -/
@@ -161,6 +166,7 @@ theorem semOf_accessOK_acc {i : Arch.Instr} {x : Inst LIFTRV.isemSig Arch.Except
   split at hx
   all_goals first
     | contradiction
+    | (cases hx; sys_accessOK)
     | (cases hx; rcases hs with hs | hs <;> simp only [ExecSide, DevSide] at hs <;> isem_unfold <;>
         simp [Stmt.AccessOK, Expr.eval, archIface, accOK, hs])
 

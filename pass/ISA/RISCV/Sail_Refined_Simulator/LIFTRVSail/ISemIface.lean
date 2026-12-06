@@ -11,8 +11,13 @@ own `execute`:
   write is `mem_write_value`. Both go through `Arch`'s memory map: RAM, ROM, the CLINT, HTIF, or an
   access fault. Translation is always Bare in this configuration (`translateAddr_eq`);
 - CSRs are `read_CSR` and `write_CSR`;
+- the privilege is `privLevel_to_bits` (User 0, Supervisor 1, Machine 3), the CSR access check is
+  `check_CSR` at the machine's privilege, the return from a trap handler is MRET's `exception_handler …
+  CTL_MRET` (milestone M4);
 - a trap with cause `e` and value `v` is Sail's `Memory_Exception v e`, which `try_step` handles
-  as a trap with cause `e` and `mtval = v` (`toResult`).
+  as a trap with cause `e` and `mtval = v` (`toResult`); an illegal instruction is `Illegal_Instruction`,
+  a wait `Enter_Wait WAIT_WFI`, a trap with no value (ECALL) Sail's `Trap` from the privilege its cause
+  names (`trapPriv`).
 
 It also holds the lemmas about `Arch`'s own helpers that the reifier rewrites with
 (`ISemTerms.lean`): each says that a helper is one of `ISem`'s operators. The lemmas about Sail's
@@ -42,12 +47,27 @@ def archIface : Iface isemSig ExceptionType Machine where
     | (.Err e, m') => (some e, m')
   rdCsr := read_CSR
   wrCsr m c v := (write_CSR m c v).2
+  priv m := (privLevel_to_bits m.priv).setWidth 32
+  csrOK m c w := check_CSR m c m.priv w
+  xret m := exception_handler m m.priv .CTL_MRET m.pc
+
+/-- The privilege an environment call's cause names: the privilege ECALL traps from (the only trap
+with no value here). -/
+def trapPriv : ExceptionType → Priv
+  | .E_U_EnvCall => .user
+  | .E_S_EnvCall => .supervisor
+  | _ => .machine
 
 /-- An `ISem` outcome as Sail's `ExecutionResult`: retiring is `Retire_Success`; a trap with cause
-`e` and value `v` is `Memory_Exception v e`. -/
+`e` and value `v` is `Memory_Exception v e`; an illegal instruction is `Illegal_Instruction`; a wait is
+`Enter_Wait WAIT_WFI`; a trap with cause `e` and no value at `pc` is `Trap` from `trapPriv e`, with no
+`excinfo`. -/
 def toResult : Outcome ExceptionType 32 → ExecutionResult
   | .retire => .Retire_Success
   | .trap e v => .Memory_Exception v e
+  | .illegal => .Illegal_Instruction
+  | .wait => .Enter_Wait .WAIT_WFI
+  | .trapAt e pc => .Trap (trapPriv e) (.CTL_TRAP { trap := e, excinfo := none }) pc
 
 /-- An `ISem` term run on `Arch`'s machine, in the form of `Arch.execute`'s result. -/
 def archRun {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : Env Γ) (m : Machine) :
@@ -145,6 +165,25 @@ theorem sail_div32 (a b : BitVec 32) :
       have hlt' : ¬ a.toInt.tdiv b.toInt ≥ 2147483648 := fun h => hlt (decide_eq_true h)
       rw [BitVec.toInt_ofInt]
 
+/-- The CSR instructions compare their operation with CSRRW (Sail's `doCSR`). -/
+theorem csrop_CSRRW_beq : (csrop.CSRRW == csrop.CSRRW) = true := rfl
+theorem csrop_CSRRS_beq : (csrop.CSRRS == csrop.CSRRW) = false := rfl
+theorem csrop_CSRRC_beq : (csrop.CSRRC == csrop.CSRRW) = false := rfl
+
+/-- MRET compares the privilege with Machine; on a known privilege the comparison is a constant. -/
+theorem priv_user_beq_machine : (Priv.user == Priv.machine) = false := rfl
+theorem priv_supervisor_beq_machine : (Priv.supervisor == Priv.machine) = false := rfl
+theorem priv_machine_beq_machine : (Priv.machine == Priv.machine) = true := rfl
+
+/-- WFI's `mstatus.TW` (bit 21) is a bit of the low word of `mstatus`, the CSR read `read_CSR m 0x300`. -/
+theorem get_Mstatus_TW_eq (m : Machine) :
+    _get_Mstatus_TW m.csr.mstatus = (read_CSR m 0x300#12).extractLsb' 21 1 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  have : i = 0 := by omega
+  subst this
+  simp [_get_Mstatus_TW, read_CSR]
+
 /-! ## The reifier's configuration for `Arch` -/
 
 /-- What `isem_reify` needs to know about `Arch` (`LIFT/ISemReify.lean`): its widths, causes,
@@ -161,6 +200,11 @@ def archReify : LIFT.ISemReify.Config where
     ``execute, ``execute_UTYPE, ``execute_JAL, ``execute_JALR, ``execute_BTYPE, ``execute_ITYPE,
     ``execute_SHIFTIOP, ``execute_RTYPE, ``execute_LOAD, ``execute_STORE, ``execute_FENCE, ``execute_MUL,
     ``execute_DIV, ``execute_REM, ``RETIRE_SUCCESS, ``jump_to, ``currentlyEnabled, ``hartSupports,
+    -- the CSR and system instructions (milestone M4)
+    ``execute_FENCE_TSO, ``execute_FENCE_RESERVED, ``execute_FENCEI_RESERVED, ``execute_FENCEI, ``execute_ECALL,
+    ``execute_MRET, ``execute_SRET, ``execute_EBREAK, ``execute_WFI, ``doCSR, ``execute_CSRReg, ``execute_CSRImm,
+    ``csrop_CSRRW_beq, ``csrop_CSRRS_beq, ``csrop_CSRRC_beq, ``get_Mstatus_TW_eq, ``priv_user_beq_machine,
+    ``priv_supervisor_beq_machine, ``priv_machine_beq_machine,
     ``_get_Misa_C, ``extend_value, ``shift_bits_right_arith, ``to_bits_truncate, ``vmem_read, ``vmem_write,
     ``vmem_write_addr, ``ext_data_get_addr, ``check_misaligned, ``is_aligned_vaddr,
     ``plat_enable_misaligned_access, ``updateSubrange, ``BitVec.zeroExtend, ``BitVec.extractLsb, ``bne,
@@ -176,11 +220,12 @@ def archReify : LIFT.ISemReify.Config where
     ``Bool.false_eq_true, ``Bool.true_and, ``Bool.and_true, ``Bool.false_and, ``Bool.and_false,
     ``Bool.not_true, ``Bool.not_false, ``Bool.or_false, ``Bool.false_or, ``Bool.true_or, ``Bool.or_true,
     ``Bool.not_not, ``Bool.true_eq_false, ``BitVec.or_zero, ``Nat.mod_one, ``eq_self_iff_true, ``ite_true, ``ite_false]
-  proofSimp := #[``archIface, ``toResult, ``read_CSR]
+  proofSimp := #[``archIface, ``toResult, ``read_CSR, ``trapPriv, ``privLevel_to_bits]
   regRead := ``rX_bits
   regWrite := ``wX_bits
   pcWrite := ``set_next_pc
-  csrs := #[0x301]
+  -- misa (the jumps' C), then mstatus (WFI's TW); misa first, so the 46 old terms read it as before
+  csrs := #[0x301, 0x300]
   memRead := ``mem_read
   memReadArgs := (0, 2, 3)
   memWrite := ``mem_write_value
@@ -188,5 +233,16 @@ def archReify : LIFT.ISemReify.Config where
   resultOk := ``Result.Ok
   retire := ``ExecutionResult.Retire_Success
   trap := ``ExecutionResult.Memory_Exception
+  -- the system part (milestone M4)
+  privRead := ``LIFTRV.State.priv
+  privCases := #[(``LIFTRV.Priv.user, 0), (``LIFTRV.Priv.supervisor, 1), (``LIFTRV.Priv.machine, 3)]
+  csrCheck := ``check_CSR
+  csrRead := ``read_CSR
+  csrReadArgs := (0, 1)
+  csrWrite := ``write_CSR
+  csrWriteArgs := (0, 1, 2)
+  xretCall := ``exception_handler
+  xretState := 0
+  toResult := ``toResult
 
 end LIFTRVSail.ISem

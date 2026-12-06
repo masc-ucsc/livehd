@@ -9,7 +9,10 @@ module gives Sail's state `St` one, `sailIface`, defined from Sail's own operati
 - registers are the value of Sail's `rX_bits` and the state of its `wX_bits` (`setX`, `wX_bits_eq`);
 - a memory read is Sail's `mem_read` of a data read at the address zero-extended to 34 bits, a
   write is Sail's `mem_write_value`; a fault keeps its cause (`excOfSail`);
-- CSRs are the value of Sail's `read_CSR` and the state after its `write_CSR`.
+- CSRs are the value of Sail's `read_CSR` and the state after its `write_CSR`;
+- the privilege is Sail's `privLevel_to_bits` of `cur_privilege`, the CSR access check Sail's `check_CSR` at
+  `cur_privilege`, the return from a trap handler the value and state of Sail's `exception_handler … CTL_MRET`
+  (as `execute_MRET` calls it). Milestone M4.
 
 A read that fails in Sail (a register missing from the map) gives a default here: the interface is
 pure, and `Rel` says that the reads the terms make succeed. `sailRun` runs a term on Sail's state
@@ -22,14 +25,18 @@ and returns Sail's own result type, so that Sail's `execute` can be compared wit
 `Rel.wX`, `Rel.setNextPC`, `Rel.mem_read`, `Rel.mem_write_value`, `Rel.writeBytes`). The
 ISA-independent theorem `Stmt.run_sim` (`LIFT/ISemSim.lean`), by induction on `Stmt`, then gives
 `sail_sim`: a term run on `Arch`'s machine and on Sail's state ends with the same outcome and in
-related states, for every term that reads only `misa` among the CSRs, writes none, and whose loads
-and stores are `MemOK` (aligned, RAM, not a device) where `Arch`'s run reaches them.
+related states, for every term that reads only `misa` and `mstatus` at a literal number, writes none at a
+literal number, and whose loads and stores are `MemOK` (aligned, RAM, not a device) where `Arch`'s run reaches
+them. CSR reads and writes at a computed number (milestone M4) agree where `Arch`'s access check passes
+(`Bridge/Csr.lean`: `Rel.checkCsr` for every number, `Rel.readCsr`, `Rel.writeCsr` with the legalizations),
+the privilege and the check agree everywhere, and so does MRET's return (`Rel.exception_handler_mret`).
 
 Built by lake only: it imports the Sail model.
 -/
 import LIFT.ISemSim
 import LIFTRVSail.ISemTerms
 import LIFTRVSail.Bridge.Exec
+import LIFTRVSail.Bridge.Csr
 
 namespace LIFTRVSail.Bridge
 
@@ -85,6 +92,15 @@ def sailIface : Iface LIFTRV.isemSig Arch.ExceptionType St where
   wrCsr s c v := match write_CSR c v s with
     | .ok _ s' => s'
     | .error _ s' => s'
+  priv s := (LeanRV32IMC.Functions.privLevel_to_bits
+    (readOr (PreSail.readReg Register.cur_privilege : SailM Privilege) .Machine s)).setWidth 32
+  csrOK s c w := readOr ((PreSail.readReg Register.cur_privilege : SailM Privilege) >>= fun p =>
+    LeanRV32IMC.Functions.check_CSR c p w) false s
+  xret s := match ((PreSail.readReg Register.cur_privilege : SailM Privilege) >>= fun p =>
+      (PreSail.readReg Register.PC : SailM (BitVec 32)) >>= fun pc =>
+      LeanRV32IMC.Functions.exception_handler p (ctl_result.CTL_MRET ()) pc) s with
+    | .ok v s' => (v, s')
+    | .error _ s' => (0#32, s')
 
 /-- An `ISem` term run on Sail's state, as a Sail action's result: the outcome as Sail's
 `ExecutionResult` (retiring, or `Memory_Exception` with the value and the cause) and the state. -/
@@ -111,6 +127,61 @@ theorem Rel.sail_rdCsr_misa (h : Rel a s) : sailIface.rdCsr s 769#12 = a.csr.mis
   show readOr (read_CSR 769#12) 0#32 s = _
   rw [read_CSR_misa]
   exact readOr_of_ok (h.readReg .misa a.csr.misa rfl)
+
+/-- Sail's `read_CSR` on `mstatus` (0x300) is its low half (WFI's TW bit). -/
+theorem Rel.sail_rdCsr_mstatus (h : Rel a s) : sailIface.rdCsr s 768#12 = a.csr.mstatus.extractLsb 31 0 :=
+  readOr_of_ok (h.readCsr (by decide))
+
+/-! ### The system part (milestone M4) -/
+
+/-- The privilege, under `Rel`: `Arch`'s, as a number. -/
+theorem Rel.sail_priv (h : Rel a s) : sailIface.priv s = archIface.priv a := by
+  show (LeanRV32IMC.Functions.privLevel_to_bits (readOr (PreSail.readReg Register.cur_privilege : SailM Privilege)
+    .Machine s)).setWidth 32 = (Arch.privLevel_to_bits a.priv).setWidth 32
+  rw [readOr_of_ok (h.readReg .cur_privilege _ rfl), privLevel_to_bits_privToSail]
+
+/-- The CSR access check, under `Rel`: `Arch`'s, for every CSR number and write flag (`Rel.checkCsr`). -/
+theorem Rel.sail_csrOK (h : Rel a s) (c : BitVec 12) (w : Bool) : sailIface.csrOK s c w = archIface.csrOK a c w := by
+  show readOr (do LeanRV32IMC.Functions.check_CSR c (← PreSail.readReg Register.cur_privilege) w) false s =
+    Arch.check_CSR a c a.priv w
+  refine readOr_of_ok (s' := s) ?_
+  csr_rw [h.readReg .cur_privilege _ rfl, h.checkCsr]
+
+/-- A CSR read where `Arch`'s check passes, under `Rel`: `Arch`'s value (`Rel.readCsr`). -/
+theorem Rel.sail_rdCsr_chk (h : Rel a s) {c : BitVec 12} {w : Bool} (hc : archIface.csrOK a c w = true) :
+    sailIface.rdCsr s c = archIface.rdCsr a c :=
+  readOr_of_ok (h.readCsr (check_CSR_mem hc))
+
+/-- A CSR write where `Arch`'s write check passes, under `Rel`: Sail's state after it is related to `Arch`'s
+machine after it, frame kept (`Rel.writeCsr`). -/
+theorem Rel.sail_wrCsr_chk (h : Rel a s) {c : BitVec 12} (hc : archIface.csrOK a c true = true) (v : BitVec 32) :
+    Rel (archIface.wrCsr a c v) (sailIface.wrCsr s c v) ∧ Frame s (sailIface.wrCsr s c v) := by
+  obtain ⟨fv, s', e, hr, hf⟩ := h.writeCsr (check_CSR_write_mem hc) v
+  have : sailIface.wrCsr s c v = s' := by simp only [sailIface, e]
+  rw [this]
+  exact ⟨hr, hf⟩
+
+/-- Sail's interface's trap return, given the equation of Sail's MRET handler on the state (every privilege and
+pc argument, as `Rel.exception_handler_mret` gives it). -/
+theorem Rel.sail_xret_of (h : Rel a s) {s' : St}
+    (e : ∀ (p : Privilege) (pc : BitVec 32), LeanRV32IMC.Functions.exception_handler p (ctl_result.CTL_MRET ()) pc s =
+      .ok (Arch.exception_handler a a.priv .CTL_MRET a.pc).1 s') :
+    sailIface.xret s = ((Arch.exception_handler a a.priv .CTL_MRET a.pc).1, s') := by
+  simp only [sailIface]
+  rw [show ((PreSail.readReg Register.cur_privilege : SailM Privilege) >>= fun p =>
+      (PreSail.readReg Register.PC : SailM (BitVec 32)) >>= fun pc =>
+      LeanRV32IMC.Functions.exception_handler p (ctl_result.CTL_MRET ()) pc) s =
+      .ok (Arch.exception_handler a a.priv .CTL_MRET a.pc).1 s' by
+    csr_rw [h.readReg .cur_privilege _ rfl, h.readReg .PC _ rfl, e (privToSail a.priv) a.pc]]
+
+/-- MRET's return, under `Rel`: the same pc, and Sail's state after it related to `Arch`'s machine after it,
+frame kept (`Rel.exception_handler_mret`). -/
+theorem Rel.sail_xret (h : Rel a s) :
+    (sailIface.xret s).1 = (archIface.xret a).1 ∧ Rel (archIface.xret a).2 (sailIface.xret s).2 ∧
+      Frame s (sailIface.xret s).2 := by
+  obtain ⟨s', e, hr, hf⟩ := h.exception_handler_mret
+  rw [h.sail_xret_of e]
+  exact ⟨rfl, hr, hf⟩
 
 @[simp] theorem sailIface_setPc (v : BitVec 32) : sailIface.setPc s v = s.setReg .nextPC v := rfl
 
@@ -155,10 +226,12 @@ theorem arch_wrMem {n : Nat} {x : BitVec 32} (hm : MemOK a x n) (v : BitVec (8 *
 the CLINT or HTIF). -/
 def memOK (a : Arch.Machine) (n : Nat) (x : BitVec 32) : Prop := MemOK a x n
 
-/-- The CSRs the simulation reads: `misa` only (what the jumps read for C). -/
-def csrRd (c : BitVec 12) : Bool := c == 769#12
+/-- The CSRs the simulation reads at a literal number: `misa` (what the jumps read for C) and `mstatus`
+(WFI's TW bit, milestone M4). The reads at a computed number are checked by `AccessOK` instead. -/
+def csrRd (c : BitVec 12) : Bool := c == 769#12 || c == 768#12
 
-/-- The CSRs the simulation writes: none yet (CSR instructions are milestone M4). -/
+/-- The CSRs the simulation writes at a literal number: none (the CSR instructions write at a computed number,
+checked by `AccessOK`). -/
 def csrWr (_ : BitVec 12) : Bool := false
 
 /-- `Rel` with the frame from `s₀` is a simulation between `Arch`'s interface and Sail's. -/
@@ -168,9 +241,10 @@ theorem sailSim (s₀ : St) :
   npc h := h.1.sail_npc
   rdReg r h := h.1.sail_rdReg r
   rdCsr c h hc := by
-    have hc' : c = 769#12 := by simpa [csrRd] using hc
-    subst hc'
-    exact h.1.sail_rdCsr_misa
+    have hc' : c = 769#12 ∨ c = 768#12 := by simpa [csrRd] using hc
+    rcases hc' with rfl | rfl
+    · exact h.1.sail_rdCsr_misa
+    · exact (h.1.sail_rdCsr_mstatus).trans rfl
   setPc v h := ⟨h.1.setNextPC v, h.2.trans (Frame.setModeled _ .nextPC v (Or.inl rfl))⟩
   wrReg r v h := ⟨h.1.wX r v, h.2.trans (Frame.wX _ r v)⟩
   wrCsr c v h hc := by simp [csrWr] at hc
@@ -178,11 +252,17 @@ theorem sailSim (s₀ : St) :
   wrMem n x v h hm := by
     rw [h.1.sail_wrMem hm, arch_wrMem hm]
     exact ⟨rfl, h.1.writeBytes x.toNat n v, h.2.trans (Frame.writeBytes _ _ n _ hm.ram)⟩
+  priv h := h.1.sail_priv
+  csrOK c w h := h.1.sail_csrOK c w
+  rdCsrChk c w h hc := h.1.sail_rdCsr_chk hc
+  wrCsrChk c v h hc := ⟨(h.1.sail_wrCsr_chk hc v).1, h.2.trans (h.1.sail_wrCsr_chk hc v).2⟩
+  xret h := ⟨h.1.sail_xret.1, h.1.sail_xret.2.1, h.2.trans h.1.sail_xret.2.2⟩
 
 /-- **The simulation theorem, for RISC-V** (milestone G2, once for every term). From `Rel a s`, a
-term that reads only `misa` among the CSRs and writes none (`csrsIn`), and whose every load and
-store on `Arch`'s run is `MemOK`, run on `Arch`'s machine and on Sail's state, ends with the same
-outcome, in states related by `Rel`, with Sail's frame unchanged. -/
+term that reads only `misa` and `mstatus` at a literal CSR number and writes none at a literal number
+(`csrsIn`), and whose every load and store on `Arch`'s run is `MemOK` (and every CSR read and write at a
+computed number passes `Arch`'s check: `AccessOK`), run on `Arch`'s machine and on Sail's state, ends with
+the same outcome, in states related by `Rel`, with Sail's frame unchanged. -/
 theorem sail_sim (h : Rel a s) {Γ : List Ty} (t : Stmt LIFTRV.isemSig Arch.ExceptionType Γ) (env : Env Γ)
     (hc : t.csrsIn csrRd csrWr = true) (hok : t.AccessOK archIface memOK a env a) :
     (t.run sailIface env s).1 = (t.run archIface env a).1 ∧

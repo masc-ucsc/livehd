@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# isem_test.sh OUT_DIR: the ISem terms of RV32I and M (milestone G1) against Arch, as compiled code.
+# isem_test.sh OUT_DIR: the ISem terms of RV32I, M and the CSR and system instructions (milestone G1,
+# widened in M4) against Arch, as compiled code.
 #   1. build-opt.sh builds the native isem_random (NO_DEFAULT_ROOTS=1: only its own modules, among
-#      them LIFTRVSail/ISemTerms.lean, where isem_table makes the 46 terms and their proofs) into
+#      them LIFTRVSail/ISemTerms.lean, where isem_table makes the 62 terms and their proofs) into
 #      NATROOT (default OUT_DIR/natroot); check_fresh.sh checks it is a build of the current sources;
-#   2. `isem_random trials:500 seed:1`: each of the 46 rows of archTable on 500 random machines and
+#   2. `isem_random trials:500 seed:1`: each of the 62 rows of archTable on 500 random machines and
 #      fields, Arch.execute against the row's term (archRun), and against the term semOf finds; every
-#      run the same; the control (four wrong pairs: SLT/SLTU, ADD/SUB, BEQ/BNE, LW/LH) caught; and
-#      the 16 rows that can trap (jumps, branches, loads, stores) trapped on some state;
+#      run the same; the control (six wrong pairs: SLT/SLTU, ADD/SUB, BEQ/BNE, LW/LH, CSRRS/CSRRC,
+#      MRET/SRET) caught; and the 28 rows that can end otherwise than retiring did on some state (the
+#      jumps, branches, loads and stores trap; the CSR instructions, MRET, SRET, WFI and ILLEGAL can be
+#      illegal; ECALL and EBREAK trap; WFI waits);
 #   3. the proof's control, on formal/lean/.olean-dev (.build-proj.sh): the reifier's proof step
 #      (`isem_prove`) closes SLT against its own term, and fails on SLT against SLTU's term.
 # The theorem semOf.sound already proves the equality; this checks the executable path. The terms
@@ -33,8 +36,8 @@ if [[ $rc -ne 0 || "$line" != PASS* ]]; then
   exit 1
 fi
 traps=$(sed -n 's/.* rows_with_traps=\([0-9]*\) .*/\1/p' <<< "$line")
-if [[ "$traps" != 16 ]]; then
-  echo "FAIL isem_test: $traps rows trapped on some state, expected 16 (the jumps, branches, loads and stores): $line"
+if [[ "$traps" != 28 ]]; then
+  echo "FAIL isem_test: $traps rows ended otherwise than retiring on some state, expected 28 (the jumps, branches, loads, stores, CSR instructions, ECALL, EBREAK, MRET, SRET, WFI, ILLEGAL): $line"
   exit 1
 fi
 # 3. the proof's control
