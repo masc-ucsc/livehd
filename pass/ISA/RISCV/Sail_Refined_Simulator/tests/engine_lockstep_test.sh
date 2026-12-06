@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# engine_lockstep_test.sh OUT_DIR: LIFT's RISC-V engines (LIFTRVSail/Engine.lean) through their one
+# interface, with no Sail and no program file.
+#   1. build-opt.sh builds the natives lift_run, fast_lockstep and engine_lockstep (NO_DEFAULT_ROOTS=1)
+#      into NATROOT (default OUT_DIR/natroot; the quick tier shares fast_lockstep_test.sh's);
+#      check_fresh.sh checks they are builds of the current sources;
+#   2. `engine_lockstep fast arch control` and `engine_lockstep arch fast control`: the harness's
+#      control on both orders: nine perturbations of the first engine's view must each be reported
+#      in their field, and three broken copies of it (its counters, its commit lines, its run) by
+#      the comparison of whole runs;
+#   3. `engine_lockstep arch fast selftest`: the directed programs, the harness the other way round
+#      (arch under test, fast giving each step's instruction), the same at every step;
+#   4. `engine_lockstep fast arch runs`: the self-tests and 20 random programs (seeds 1 to 20) run by
+#      each path lift_run takes (run, runStats, logRun) on both engines: the same end, counters that
+#      add up to the steps, the same commit log;
+#   5. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
+#      and name the engines there are, before reading any file.
+# Prints `PASS engine_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../../../.." && pwd)"
+SR="$(cd "$HERE/.." && pwd)"
+L="$ROOT/formal/lean"
+OUT="${1:?usage: engine_lockstep_test.sh OUT_DIR}"
+NATROOT="${NATROOT:-$OUT/natroot}"
+mkdir -p "$OUT"
+(cd "$L" && NO_DEFAULT_ROOTS=1 ROOT="$NATROOT" bash Futamura_Projection_Scripts/build-opt.sh \
+  "$SR/sim/lift_run.lean" "$SR/tests/fast_lockstep.lean" "$SR/tests/engine_lockstep.lean") > "$OUT/build.log" 2>&1 \
+  || { echo "FAIL engine_lockstep: build-opt.sh (log $OUT/build.log)"; exit 1; }
+bash "$ROOT/pass/lean/tools/tests/check_fresh.sh" "$ROOT" "$NATROOT/nat" lift_run fast_lockstep engine_lockstep \
+  || { echo "FAIL engine_lockstep: the natives are not builds of the current sources"; exit 1; }
+X="$NATROOT/nat/engine_lockstep"
+bad=0
+part() { # <name> <pattern of the PASS line> <args...>
+  local name=$1 pat=$2 rc; shift 2
+  "$X" "$@" > "$OUT/$name.txt" 2>&1; rc=$?
+  if [[ $rc -ne 0 ]] || ! grep -qE "$pat" "$OUT/$name.txt"; then
+    echo "FAIL engine_lockstep: $name (exit $rc; $OUT/$name.txt: $(grep -m1 -E 'FAIL|DIFF|MISSED' "$OUT/$name.txt"))"
+    bad=1
+  else
+    grep -E "$pat" "$OUT/$name.txt"
+  fi
+}
+part control_fast_arch '^PASS engine_lockstep_control: fast against arch: ' fast arch control
+part control_arch_fast '^PASS engine_lockstep_control: arch against fast: ' arch fast control
+part selftest_arch_fast '^PASS engine_lockstep_selftest: arch against fast: ' arch fast selftest
+part runs_fast_arch '^PASS engine_lockstep_runs: fast against arch: ' fast arch runs count:20 steps:2000 seed:1 body:1000
+
+# the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file
+want='unknown engine nope (engines: fast, arch)'
+"$NATROOT/nat/lift_run" "$OUT/no_such.elf" engine:nope > "$OUT/select_lift_run.txt" 2>&1; rc=$?
+if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_lift_run.txt"; then
+  echo "FAIL engine_lockstep: lift_run engine:nope (exit $rc; $OUT/select_lift_run.txt)"; bad=1
+fi
+"$X" nope arch selftest > "$OUT/select_engine_lockstep.txt" 2>&1; rc=$?
+if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_engine_lockstep.txt"; then
+  echo "FAIL engine_lockstep: engine_lockstep nope (exit $rc; $OUT/select_engine_lockstep.txt)"; bad=1
+fi
+[[ $bad -eq 0 ]] || exit 1
+echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 29 programs on both engines (run, runStats, logRun), and the selector's refusal (results in $OUT)"

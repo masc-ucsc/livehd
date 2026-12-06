@@ -408,43 +408,47 @@ def loop (_ : Unit) : SailM Unit := do
   let i : Nat := 0
   let step_no : Nat := 0
   let (i, step_no) ← (( do
-    let mut loop_vars := (i, step_no)
-    while (← (λ (i, step_no) => do (pure (not (← readReg htif_done)))) loop_vars) do
+    let rec while_cond_0 (loop_vars : (Nat × Nat)) : SailM Bool := do
       let (i, step_no) := loop_vars
-      loop_vars ← do
-        let stepped ← do (try_step step_no true)
-        let step_no ← (( do
-          if (stepped : Bool)
-          then
-            (do
-              let step_no : Nat := (step_no +i 1)
-              let _ : Unit :=
-                if ((get_config_print_instr ()) : Bool)
-                then (print_step ())
-                else ()
-              (cycle_count ())
-              (pure step_no))
-          else (pure step_no) ) : SailM Nat )
-        let i ← (( do
-          if ((← readReg htif_done) : Bool)
-          then
-            (do
-              let exit_val ← do (pure (BitVec.toNatInt (← readReg htif_exit_code)))
-              let _ : Unit :=
-                if ((exit_val == 0) : Bool)
-                then (print "SUCCESS")
-                else (print_int "FAILURE: " exit_val)
-              (pure i))
-          else
-            (do
-              let i : Nat := (i +i 1)
-              if ((i == plat_insns_per_tick) : Bool)
-              then
-                (do
-                  (tick_clock ())
-                  (pure 0))
-              else (pure i)) ) : SailM Nat )
-        (pure (i, step_no))
+      (pure (not (← readReg htif_done)))
+    let rec while_body_0 (loop_vars : (Nat × Nat)) : SailM (Nat × Nat) := do
+      let (i, step_no) := loop_vars
+      let stepped ← do (try_step step_no true)
+      let step_no ← (( do
+        if (stepped : Bool)
+        then
+          (do
+            let step_no : Nat := (step_no +i 1)
+            let _ : Unit :=
+              if ((get_config_print_instr ()) : Bool)
+              then (print_step ())
+              else ()
+            (cycle_count ())
+            (pure step_no))
+        else (pure step_no) ) : SailM Nat )
+      let i ← (( do
+        if ((← readReg htif_done) : Bool)
+        then
+          (do
+            let exit_val ← do (pure (BitVec.toNatInt (← readReg htif_exit_code)))
+            let _ : Unit :=
+              if ((exit_val == 0) : Bool)
+              then (print "SUCCESS")
+              else (print_int "FAILURE: " exit_val)
+            (pure i))
+        else
+          (do
+            let i : Nat := (i +i 1)
+            if ((i == plat_insns_per_tick) : Bool)
+            then
+              (do
+                (tick_clock ())
+                (pure 0))
+            else (pure i)) ) : SailM Nat )
+      (pure (i, step_no))
+    let rec while_0 (fuel : Nat) (loop_vars : (Nat × Nat)) : SailM (Nat × Nat) :=
+      whileFuelM fuel while_cond_0 loop_vars while_body_0
+    let loop_vars ← (while_0 (2 ^ 62) (i, step_no))
     (pure loop_vars) ) : SailM (Nat × Nat) )
   (pure ())
 

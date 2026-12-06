@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# engine_riscv_tests.sh OUT_DIR: LIFT's engine `arch` (Arch itself, run as lift_run's engine) on every
+# riscv-tests program of oracle_riscv_tests.tsv ($RISCV_TESTS/<test>, riscv-tests' build/isa).
+#   1. `lift_run <test> engine:arch stats`: the verdict, steps and minstret of oracle_riscv_tests.tsv
+#      (those of Sail's model), and the counter arch=<steps>; the programs below use compressed
+#      instructions, which Arch does not model yet (milestone M4), so each must stop UNSUPPORTED at
+#      the pc and after the steps given here;
+#   2. `lift_run <test> engine:arch log:commits:<file>` against `engine:fast`'s: the same text;
+#   3. `engine_lockstep arch fast <test>`: arch and fast the same at every step, the harness the
+#      other way round from fast_riscv_tests.sh (arch under test).
+# Needs NATROOT/nat/{lift_run,engine_lockstep} (NATROOT default OUT_DIR/natroot;
+# engine_lockstep_test.sh builds them). Prints `PASS engine_riscv_tests: ...` (exit 0) or one
+# `FAIL ...` line per difference (exit 1).
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../../../.." && pwd)"
+OUT="${1:?usage: engine_riscv_tests.sh OUT_DIR}"
+NATROOT="${NATROOT:-$OUT/natroot}"
+T="${RISCV_TESTS:?RISCV_TESTS (riscv-tests build/isa) is not set}"
+X="$NATROOT/nat/lift_run"; Y="$NATROOT/nat/engine_lockstep"
+for b in lift_run engine_lockstep; do
+  [[ -x "$NATROOT/nat/$b" ]] || { echo "FAIL engine_riscv_tests: no $NATROOT/nat/$b (run engine_lockstep_test.sh first)"; exit 1; }
+done
+bash "$ROOT/pass/lean/tools/tests/check_fresh.sh" "$ROOT" "$NATROOT/nat" lift_run engine_lockstep \
+  || { echo "FAIL engine_riscv_tests: the natives are not builds of the current sources"; exit 1; }
+# test, pc of the first compressed instruction, steps before it (until Arch models C)
+declare -A UNSUPPORTED_C=(
+  [rv32mi-p-ma_fetch]="0x800001b2 76"
+  [rv32uc-p-rvc]="0x80002016 78"
+)
+mkdir -p "$OUT/logs"
+: > "$OUT/runs.txt"
+n=0; bad=0; nsame=0; nunsup=0
+while IFS=$'\t' read -r test verdict steps minstret; do
+  [[ -z "$test" || "$test" == \#* ]] && continue
+  n=$((n + 1))
+  if [[ ! -f "$T/$test" ]]; then echo "FAIL engine_riscv_tests: no $T/$test"; bad=$((bad + 1)); continue; fi
+  line=$("$X" "$T/$test" engine:arch stats 2>&1 | tail -1)
+  echo "$line" >> "$OUT/runs.txt"
+  read -r gv gs gm ga <<< "$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4, $7}' <<< "$line")"
+  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then
+    read -r upc usteps <<< "${UNSUPPORTED_C[$test]}"
+    got="$gv $gs"; want="UNSUPPORTED(pc=$upc) $usteps"
+  else
+    usteps=$steps
+    got="$gv $gs $gm"; want="$verdict $steps $minstret"
+  fi
+  if [[ "$got" != "$want" || "$ga" != "arch=$usteps" ]]; then
+    echo "FAIL engine_riscv_tests: lift_run engine:arch $test: '$line', expected '$want' and arch=$usteps"
+    bad=$((bad + 1))
+  fi
+  d="$OUT/logs/$test"
+  "$X" "$T/$test" engine:fast "log:commits:$d.fast" > /dev/null 2>&1
+  "$X" "$T/$test" engine:arch "log:commits:$d.arch" > /dev/null 2>&1
+  if [[ ! -s "$d.fast" ]] || ! cmp -s "$d.fast" "$d.arch"; then
+    echo "FAIL engine_riscv_tests: $test: the commit logs of engine:fast and engine:arch differ ($d.fast, $d.arch)"
+    bad=$((bad + 1))
+  fi
+  "$Y" arch fast "$T/$test" > "$OUT/$test.lockstep.txt" 2>&1
+  l2=$(head -1 "$OUT/$test.lockstep.txt")
+  echo "$l2" >> "$OUT/runs.txt"
+  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then
+    if [[ "$l2" == "$test UNSUPPORTED step=$((usteps + 1)) pc=$upc "* ]]; then nunsup=$((nunsup + 1))
+    else echo "FAIL engine_riscv_tests: engine_lockstep arch fast $test: '$l2'"; bad=$((bad + 1)); fi
+  elif [[ "$l2" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
+    nsame=$((nsame + 1))
+  else
+    echo "FAIL engine_riscv_tests: engine_lockstep arch fast $test: '$l2'"
+    sed -n '2,12p' "$OUT/$test.lockstep.txt"
+    bad=$((bad + 1))
+  fi
+done < "$HERE/oracle_riscv_tests.tsv"
+[[ $n -gt 0 && $bad -eq 0 ]] || { [[ $n -gt 0 ]] || echo "FAIL engine_riscv_tests: no test listed"; exit 1; }
+echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on $nsame and stops UNSUPPORTED at the first compressed instruction on $nunsup; its commit logs equal engine:fast's; arch and fast the same at every step on all"

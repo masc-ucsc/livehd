@@ -7,7 +7,15 @@ any axiom outside `propext`, `Classical.choice`, `Quot.sound`. A root of `.build
 imports it.
 -/
 import LIFT.Mem
+import LIFT.Engine
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
 #audit_axioms LIFT.Mem.write_other
+-- the engine interface (`Engine.lean`): a run from a step that commutes with `view` is the
+-- reference's run; what follows from the contract; the selector
+#audit_axioms LIFT.runByStep_view
+#audit_axioms LIFT.IsaEngine.ofStep_sound
+#audit_axioms LIFT.IsaEngine.SoundWith.run_load
+#audit_axioms LIFT.IsaEngine.SoundWith.agree
+#audit_axioms LIFT.select_mem

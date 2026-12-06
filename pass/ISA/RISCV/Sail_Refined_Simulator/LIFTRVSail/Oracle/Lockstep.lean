@@ -32,7 +32,8 @@ Compared after every step (and after the start):
   machine information CSRs, and `hart_state` (active).
 At the end, every byte of the fill, of the segments and of every store is compared.
 
-Output, one line per program:
+Output, one line per program, in the format of every lockstep of route 1 (`EngineLockstep.lean`,
+whose line functions it uses; `pass/ISA/formats/isa_engine.md`), with the labels `sail` and `arch`:
 - `<name> SAME steps=… verdict=PASS|FAIL(<code>)|RUNNING minstret=…`: no difference;
 - `<name> UNSUPPORTED step=… pc=… half=…`: a compressed instruction `Arch` does not model yet (C
   comes with milestone M4); every step before it was the same;
@@ -53,6 +54,7 @@ import HDLProof.Run.Image
 import LIFTRVSail.Oracle.Regs
 import LIFTRVSail.Oracle.Programs
 import LIFTRVSail.Arch.Step
+import LIFTRVSail.EngineLockstep
 
 open PreSail Sail LeanRV32IMC.Functions
 
@@ -186,7 +188,7 @@ def diffs (s : St) (m : Arch.Machine) : Array String := Id.run do
   for f in fields do
     let a := f.sail s
     let b := f.arch m
-    if a != b then out := out.push s!"  {f.name} sail={hex a} arch={hex b}"
+    if a != b then out := out.push (EngineLockstep.fieldLine f.name "sail" a "arch" b)
   for (n, g, v) in constants do
     let a := g s
     if a != v then out := out.push s!"  {n} sail={hex a} (Arch takes it as the constant {hex v})"
@@ -204,12 +206,8 @@ def storeFootprint (m : Arch.Machine) : Option (Nat × Nat) :=
     | _ => none
   | _ => none
 
-/-- The instruction at `Arch`'s pc, for reports. -/
-def insnText (m : Arch.Machine) : String :=
-  match Arch.fetch m with
-  | .F_Base w => hex w.toNat
-  | .F_RVC h => s!"{hex h.toNat} (16-bit)"
-  | .F_Error _ a => s!"(fetch fault at {hex a.toNat})"
+/-- The instruction at `Arch`'s pc, for reports (as every lockstep of route 1 prints it). -/
+def insnText (m : Arch.Machine) : String := EngineLockstep.insnText m
 
 /-- The start memory: `fill` KiB of zero RAM, then the segments (`lift_oracle`'s `initMem`). -/
 def initMem (img : HDLProof.Run.Image) (fillKiB : Nat) : Std.ExtHashMap Nat (BitVec 8) := Id.run do
@@ -284,15 +282,14 @@ def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKi
     st := s'
     let waiting ← match r with
       | .ok w => pure w
-      | .error e => return { status := "ERROR", line := s!"{name} ERROR step={i + 1} pc={hex pc} insn={insn}: Sail: {e}" }
+      | .error e => return { status := "ERROR", line := s!"{name} ERROR step={i + 1} pc={Fast.hexW pc 8} insn={insn}: Sail: {e}" }
     match Arch.try_step m with
     | .unsupported h =>
-      return { status := "UNSUPPORTED",
-               line := s!"{name} UNSUPPORTED step={i + 1} pc={hex pc} half={hex h.toNat} (compressed; Arch models C at M4)" }
+      return { status := "UNSUPPORTED", line := EngineLockstep.unsupportedLine name (i + 1) pc h.toNat none }
     | .stepped aw m' =>
       m := m'
       if aw != waiting then
-        return { status := "DIFF", line := s!"{name} DIFF step={i + 1} pc={hex pc} insn={insn}",
+        return { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) pc insn,
                  details := #[s!"  waiting sail={waiting} arch={aw}"] }
     if !waiting then
       steps := steps + 1
@@ -319,9 +316,9 @@ def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKi
         touched := touched.push (a + k)
         let sb := sailByte st (a + k)
         let ab := (m.mem (a + k)).toNat
-        if sb != ab then d := d.push s!"  mem[{hex (a + k)}] sail={hex sb} arch={hex ab}"
+        if sb != ab then d := d.push (EngineLockstep.memLine (a + k) "sail" sb "arch" ab)
     if !d.isEmpty then
-      return { status := "DIFF", line := s!"{name} DIFF step={i + 1} pc={hex pc} insn={insn}", details := d }
+      return { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) pc insn, details := d }
   -- every byte of the start image and of every store
   let mut d := #[]
   let mut addrs : Array Nat := touched
@@ -331,12 +328,12 @@ def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKi
   for a in addrs do
     let sb := sailByte st a
     let ab := (m.mem a).toNat
-    if sb != ab && d.size < 20 then d := d.push s!"  mem[{hex a}] sail={hex sb} arch={hex ab}"
+    if sb != ab && d.size < 20 then d := d.push (EngineLockstep.memLine a "sail" sb "arch" ab)
   if !d.isEmpty then
     return { status := "DIFF", line := s!"{name} DIFF at the end (memory)", details := d }
   let v := verdictOf st
   return { status := "SAME", verdict := v,
-           line := s!"{name} SAME steps={steps} verdict={v} minstret={get st .minstret (·.toNat)}" }
+           line := EngineLockstep.sameLine name steps v (get st .minstret (·.toNat)) none }
 
 /-- `run`, with the start memory built first. -/
 def runIO (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKiB maxSteps : Nat)

@@ -1,7 +1,7 @@
 /-
 # lift_oracle: run a RISC-V program on Sail's own Lean model (the reference of route 1)
 
-    lift_oracle <elf> [max:N] [fill:KiB] [loop:sail]
+    lift_oracle <elf> [max:N] [fill:KiB] [loop:sail|loop:fuel]
     lift_oracle selftest
 
 The model is Sail RISC-V's RV32IMC configuration compiled as Lean (`LeanRV32IMC`, from
@@ -11,15 +11,22 @@ as a test oracle (about 58k instructions/s), not as the simulator.
 The start mirrors the C emulator's `init_sail`: the configuration registers (`sail_model_init`),
 `set_pc_reset_address <entry>`, `enable_htif <tohost>` (the ELF symbol `tohost`), `init_model`,
 `init_boot_requirements`. The step loop mirrors its loop: `try_step <n> true`, counting retired
-steps, and `tick_clock` every `plat_insns_per_tick` retired instructions. `loop:sail` runs Sail's
-own `loop` instead. It stops when HTIF signals done, on a model error, or after `max` steps
-(default 10^7).
+steps, and `tick_clock` every `plat_insns_per_tick` retired instructions. It stops when HTIF
+signals done, on a model error, or after `max` steps (default 10^7).
+
+Two options run Sail's own generated loop instead (`steps` is then 0: Sail's loop does not report
+it). `loop:sail` runs Sail's `loop`, which is `loop.while_0` with fuel `2 ^ 62` from the loop
+variables `(0, 0)`. `loop:fuel` runs `loop.while_0 max (0, 0)`: the same generated loop, with the
+step limit as its fuel; it is the definition the bridge's theorems speak of
+(`LIFTRVSail/Bridge/Loop.lean`). `tests/sail_loop_test.sh` checks that both give the step loop's
+verdict and `minstret`.
 
 Sail's memory reads fail on a byte never written, so the first `fill` KiB of RAM (default 64) at
 0x80000000 start as zero, then the ELF's segments are written.
 
-Output, one line: `<name> PASS|FAIL(<code>)|ERROR(<msg>)|TIMEOUT steps=… minstret=… time_s=…
-instr_per_s=…`. Exit 0 on PASS, 1 otherwise, 2 on a usage or load error.
+Output, one line, in `lift_run`'s format (`pass/ISA/formats/isa_engine.md`): `<name>
+PASS|FAIL(<code>)|ERROR(<msg>)|TIMEOUT steps=… minstret=… time_s=… mips=…` (`mips`: `minstret` per
+microsecond). Exit 0 on PASS, 1 otherwise, 2 on a usage or load error.
 
 `selftest` runs two programs assembled here (`LIFTRVSail.Asm`): one computes 5 + 7, compares it
 with 12 and reports pass through HTIF; the control compares with 13 and reports exit code 1. Both
@@ -67,8 +74,8 @@ structure Result where
   secs     : Float
 
 /-- Run `img` (HTIF at `tohost`, when given) for at most `maxSteps` steps. -/
-def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat) (sailLoop : Bool) :
-    IO Result := do
+def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat) (sailLoop : Bool)
+    (fuelLoop : Bool := false) : IO Result := do
   let s0 : St := { regs := initRegs, choiceState := (), mem := initMem img fillKiB,
                    tags := (), cycleCount := 0, sailOutput := #[] }
   let init : SailM Unit := do
@@ -86,6 +93,10 @@ def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat
   let mut err : Option String := none
   if sailLoop then
     let (r, s) := runM (loop ()) st
+    st := s
+    if let .error e := r then err := some e
+  else if fuelLoop then
+    let (r, s) := runM (loop.while_0 maxSteps (0, 0)) st
     st := s
     if let .error e := r then err := some e
   else
@@ -135,7 +146,7 @@ def selftest : IO UInt32 := do
   for b in bad do IO.println s!"FAIL lift_oracle_selftest: {b}"
   return 1
 
-def usage : String := "usage: lift_oracle <elf> [max:N] [fill:KiB] [loop:sail] | lift_oracle selftest"
+def usage : String := "usage: lift_oracle <elf> [max:N] [fill:KiB] [loop:sail|loop:fuel] | lift_oracle selftest"
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -144,6 +155,7 @@ def main (args : List String) : IO UInt32 := do
     let mut maxSteps := 10000000
     let mut fillKiB := 64
     let mut sailLoop := false
+    let mut fuelLoop := false
     for o in opts do
       match o.splitOn ":" with
       | ["max", n] => match n.toNat? with
@@ -153,14 +165,15 @@ def main (args : List String) : IO UInt32 := do
         | some v => fillKiB := v
         | none => IO.eprintln usage; return 2
       | ["loop", "sail"] => sailLoop := true
+      | ["loop", "fuel"] => fuelLoop := true
       | _ => IO.eprintln s!"unknown option {o}\n{usage}"; return 2
     let b ← IO.FS.readBinFile path
     let img ← match HDLProof.Run.parseElf b with
       | .ok i => pure i
       | .error e => IO.eprintln s!"{path}: {e}"; return 2
-    let r ← run img (HDLProof.Run.elfSymbol? b "tohost") maxSteps fillKiB sailLoop
-    let rate := if r.secs > 0 then r.minstret.toFloat / r.secs else 0
-    IO.println s!"{(path.splitOn "/").getLast!} {r.verdict} steps={r.steps} minstret={r.minstret} time_s={r.secs} instr_per_s={rate.round}"
+    let r ← run img (HDLProof.Run.elfSymbol? b "tohost") maxSteps fillKiB sailLoop fuelLoop
+    let mips := if r.secs > 0 then r.minstret.toFloat / r.secs / 1e6 else 0
+    IO.println s!"{(path.splitOn "/").getLast!} {r.verdict} steps={r.steps} minstret={r.minstret} time_s={r.secs} mips={mips}"
     return (if r.verdict == "PASS" then 0 else 1)
   | [] => IO.eprintln usage; return 2
 
