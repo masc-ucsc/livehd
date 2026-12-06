@@ -11,6 +11,8 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 | `LIFT/ISem.lean` | `ISem`, the instruction-semantics IR: expressions, statements, their meaning on any state with an interface, tables of instructions |
 | `LIFT/ISemOps.lean` | Sail's spellings of `ISem`'s operators (a bit test, compares on `Int`, an alignment test, the arithmetic shift, products on `Int`), one lemma each |
 | `LIFT/ISemReify.lean` | the reifier: `isem_reify` and `isem_table` read a reference model's instructions into `ISem` terms, with their proofs |
+| `LIFT/ISemSim.lean` | the simulation theorem, once for every term: under a simulation between two interfaces, a term gives the same outcome and related states on both (`Stmt.run_sim`, milestone G2) |
+| `LIFT/ISemBridge.lean` | the reifier's proof for a second model: `isem_bridge` proves a second model's step equal to a term under hypotheses; `isem_unfold`; the control `#isem_bridge_refuses` (milestone G2) |
 | `LIFT/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 - `LIFT.Mem` is a function from a byte address (`Nat`) to a byte (`BitVec 8`).
@@ -73,6 +75,31 @@ the table (each row with its proof), `semOf` (the term of an instruction, if it 
 `semOf.sound`. The program is not trusted: Lean checks every proof. An ISA describes its model to
 the reifier in a `Config` (its widths and types, interface, run function, simp set, the names of its
 state functions). RISC-V route 1's: `LIFTRVSail/ISemIface.lean`, `LIFTRVSail/ISemTerms.lean`.
+
+## The bridge to a second model (milestone G2)
+
+**The simulation** (`LIFT/ISemSim.lean`). Two interfaces `I₁ : Iface S C σ₁`, `I₂ : Iface S C σ₂` and
+a relation `R` form a simulation (`Sim`) when, under `R`, the pc, fall-through pc and register reads
+agree, CSR reads agree for the numbers `rdC` accepts, the pc and register writes keep `R`, CSR
+writes keep it for the numbers `wrC` accepts, and memory reads agree and writes keep `R` (with the
+same fault) where `ok` accepts the access. Then, by induction on `Stmt` and `Expr`:
+- `Expr.eval_sim`: an expression that reads only accepted CSRs has the same value on related states;
+- `Stmt.exec_sim`, `Stmt.run_sim`: a term that reads and writes only accepted CSRs (`Stmt.csrsIn`,
+  syntactic) and whose every access on `I₁` is accepted (`Stmt.AccessOK`, following `I₁`'s run)
+  gives the same outcome on both and related final states.
+
+An instance proves one lemma per operation, never one per instruction. RISC-V route 1's is
+`Arch`'s machine and Sail's state under `Rel` (`LIFTRVSail.Bridge.sailSim`).
+
+**The bridge tactic** (`LIFT/ISemBridge.lean`). `isem_bridge cfg` is the reifier's proof procedure
+for a second model: on `model s instr = run t env s`, with hypotheses in context, it simplifies both
+sides with one set, splits every `if`, case-splits every remaining memory call and closes each case
+by reflexivity. Its configuration (`BridgeConfig`, extending the reifier's `Config`) adds the
+definitions to unfold in the hypotheses and the lemmas to apply to them (a primitive action's value
+and state under the relation), whose instances become rewrite rules. The term is not read again: the
+bridge only proves, and the kernel checks each proof. `#isem_bridge_refuses cfg goal` is its
+control: it fails the build if the tactic proves a wrong pairing. RISC-V route 1 uses it for Sail's
+`execute` against `Arch`'s 46 terms (`LIFTRVSail/Bridge/ISemSailTerms.lean`).
 
 ## Next
 

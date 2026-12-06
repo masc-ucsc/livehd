@@ -1,8 +1,10 @@
 # Generating ISA simulators, for any ISA
 
 This folder is for building a proved ISA simulator from a formal ISA spec, for any ISA. Its first
-piece exists (milestone G1): `ISem`, an IR for what one instruction does, and a program that reads
-a reference model's instructions into it, with proofs. The code is ISA-independent and lives in
+pieces exist: `ISem`, an IR for what one instruction does, and a program that reads a reference
+model's instructions into it, with proofs (milestone G1); and the bridge to a second model through
+the terms: one simulation theorem for every term, and the second model's step proved equal to each
+term by the same program (milestone G2). The code is ISA-independent and lives in
 `../Shared/LIFT` (prefix `LIFT`); RISC-V's use of it is in `../RISCV/Sail_Refined_Simulator`.
 This folder holds the design and, later, the generator's scripts.
 
@@ -84,29 +86,74 @@ constructors.
   read back), and outcomes other than a trap with a value (`MRET`'s return, ECALL's trap without a
   value, WFI's wait).
 
-## G2: generate the bridge to Sail
+## G2 (done): the bridge to Sail through `ISem`
 
 M2.4 proved `Arch` equal to Sail's model with one lemma per instruction family (`Bridge/Exec*.lean`,
-about 290 lines, plus the shared `Rel` and memory lemmas). With `ISem`, the bridge splits in two.
+about 290 lines, plus the shared `Rel` and memory lemmas). G2 proves it through the `ISem` terms, in
+two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
+`../Shared/LIFT/ISemBridge.lean` (ISA-independent), and for RISC-V
+`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Bridge/ISemSail*.lean` (lake: they import the Sail model).
 
-- **Once, for every term:** an `ISem` interface on Sail's state (`readReg`/`writeReg` on its register
-  map, `mem_read`/`mem_write_value` through lean-sail) and a simulation: if `Rel a s`, every
-  interface operation on `a` and on `s` gives related results. Most of these lemmas exist already
-  (`Rel.rX_bits`, `Rel.wX`, `Rel.setNextPC`, `Rel.vmem_read`, `Rel.vmem_write`). By induction on
-  `Stmt`, `exec` on the two interfaces then keeps `Rel`, for every term.
-- **Per instruction, generated:** Sail's `execute` on the instruction equals the same term run on
-  Sail's interface. This is the reifier's proof with a second configuration: Sail's code is
-  monadic (`SailM`, an `EStateM` over hash maps), so the simplification works on binds rather than
-  nested writes, and the simp set holds the M2.4 normalizations (`sail_simp`,
-  `to_bits_truncate_eq`).
-- Then `Arch = Sail` on an instruction is the composition: `Arch.execute = exec_Arch term`
-  (G1), `exec_Arch term ~ exec_Sail term` (once), `exec_Sail term = Sail.execute` (generated).
-- What is hard: Sail's monadic code has more shapes than `Arch`'s (early returns through
-  exceptions, `match` on `ExceptT` results, the misaligned-access split loop); Sail's memory map
-  faults on a byte never written (the "every RAM byte present" invariant); the decoder lemma stays
-  separate (it is not an `execute`).
-- For M4 the same scheme covers the CSR instructions and traps once `ISem` has the statements
-  listed above; the relation `Rel` already covers the whole state.
+### Once, for every term: the simulation (`LIFT/ISemSim.lean`)
+
+- Two interfaces `I₁`, `I₂` (`Iface`, unchanged) and a relation `R` between their states form a
+  simulation (`Sim`) when, under `R`, reads agree and writes keep `R`; memory operations only where
+  an `ok` predicate accepts the access, CSR reads and writes only for accepted numbers.
+- `Stmt.run_sim`, by induction on `Stmt` (and `Expr.eval_sim` on `Expr`): under a simulation, a term
+  run on both from related states gives the same outcome and related final states, if it reads and
+  writes only accepted CSRs (`Stmt.csrsIn`, syntactic) and every access its run on `I₁` reaches is
+  accepted (`Stmt.AccessOK`).
+- RISC-V: Sail's state gets a pure interface from Sail's own operations (`sailIface`: `readReg`,
+  `rX_bits`/`wX_bits`, `mem_read`/`mem_write_value`, `read_CSR`/`write_CSR`). `Rel` with the frame
+  is a simulation with `archIface` (`sailSim`), from M2.4's lemmas (`Rel.readReg`, `Rel.rX_bits`,
+  `Rel.wX`, `Rel.setNextPC`, `Rel.mem_read`, `Rel.mem_write_value`, `Rel.writeBytes`); accepted
+  accesses are `MemOK` (aligned, RAM, not a device), accepted CSR reads `misa`, no CSR write.
+  `sail_sim` is the theorem for every term.
+
+### Per instruction, generated: the second model's step is the term (`LIFT/ISemBridge.lean`)
+
+- `isem_bridge cfg`, a tactic, is G1's proof procedure for a second model: on a goal
+  `model s instr = run t env s` it simplifies both sides with one set, splits every `if`,
+  case-splits every remaining memory call, and closes each case by `rfl`. The configuration
+  (`BridgeConfig`, extending G1's `Config`) adds what a monadic, partial model needs: definitions
+  to unfold in the hypotheses (the instruction's side condition) and lemmas to apply to them
+  (each primitive action's value and state under the relation); their instances become rewrite
+  rules.
+- RISC-V (`Bridge/ISemSailReify.lean`, `sailBridge`): `Arch`'s simp set (so both sides end in G1's
+  normal form), Sail's instructions and spellings, the monad by rewriting (`sail_bind_apply`: a
+  `bind` applied to a state is a `match` on the first result; `bind` is never unfolded in the
+  proof, so the kernel checks rewrites and computes no hash-map operation), and Sail's actions
+  under `Rel` and `ExecSide` (`rX_bits`, the pc reads, `jump_to`, `update_elp_state`,
+  `is_fiom_active`, `vmem_read`/`vmem_write` on a `MemOK` access, `sailIface`'s reads).
+- The rows are G1's: `sail_semOf_sound` splits `semOf` into its 46 cases and runs the tactic on
+  each (`Bridge/ISemSailTerms.lean`). Every case closes; about 8 s for the 46 and the control. The
+  program is not trusted: the kernel checks each case, and `#isem_bridge_refuses` (the control,
+  built with the proofs) fails the build if the tactic proves Sail's ADD against SUB's term or LW
+  against LH's.
+- Why under hypotheses: Sail's `execute` can fail (a register missing from its map, an assertion
+  such as `jump_to`'s even target) and reads registers the terms do not (Zicfilp in JALR, FIOM in
+  FENCE), and its memory map faults on a byte never written. So its equation holds under `Rel` and
+  the side condition, as M2.4's lemmas do.
+
+### The composition
+
+`exec_isem`: `Arch.execute = archRun term` (G1, `execute_eq_isem`), `archRun term ~ sailRun term`
+(`sail_sim_run`), `sailRun term = Sail's execute` (`sail_semOf_sound`). It gives M2.4's `ExecRel`
+for every instruction in the table, under `Rel` and M2.4's `ExecSide`:
+- **new:** the 8 kinds of M (`exec_M`), with no side condition;
+- ClassI again (`exec_classI_isem`), except the RV64 shape `LOAD _ _ _ true 4` (no row; never
+  decoded). M2.4's lemmas and `exec_classI` are unchanged.
+
+### What is left
+
+- Misaligned loads and stores (the terms carry the trap) and accesses to the CLINT, HTIF, the ROM or
+  no device: `MemOK` excludes them; they need lemmas for Sail's `vmem_read`/`vmem_write` on those
+  paths, and a weaker side condition.
+- M steps in the step and run theorems: `try_step_eq` and what follows take ClassI steps; widening
+  them to the table is a change of `StepI` (`exec_isem` gives the execute part).
+- For M4, the same scheme covers the CSR instructions and traps once `ISem` has the statements G1
+  lists (a read after a write, outcomes other than a trap with a value); the relation `Rel` already
+  covers the whole state, and the simulation needs only the new operations' lemmas.
 
 ## G3: the verified compiler `ISem` → fast code
 
@@ -154,15 +201,15 @@ shapes is plausible. Item by item:
 | size | — | the full model has 342 instruction constructors, above Lean's runtime limit of 243: route 1 uses a module subset |
 
 A shorter path for the instruction bodies: skip generating `Arch`'s `execute_*` source, and reify
-Sail's own `execute_*` into `ISem` (G2's second configuration). `Arch.execute` would then be
+Sail's own `execute_*` into `ISem` (a reading with G2's second configuration; G2 itself only proves
+Sail's `execute` equal to `Arch`'s terms). `Arch.execute` would then be
 `exec archIface (semOf i)` by definition, as the plan's G1 line says, and the bridge lemma per
 instruction would be the reifier's proof. The control layer (`try_step`, traps, interrupts, fetch,
 the decoder) is small and stays written by hand, mirroring Sail by name as now.
 
 ## When
 
-- G2 can start now. It needs Sail's monadic shapes in the reifier and the interface on Sail's
-  state.
+- G2 is done (above).
 - G3 starts with or right after M4 (`Fast` covers what `Arch` covers).
 - An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch` as its spec,
   or route 2, which derives the model from the RTL and needs no ISA spec.

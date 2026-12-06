@@ -11,6 +11,8 @@ import LIFT.Engine
 import LIFT.ISem
 import LIFT.ISemOps
 import LIFT.ISemReify
+import LIFT.ISemSim
+import LIFT.ISemBridge
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -43,3 +45,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.ISem.ofInt_mul_toInt_toNat_hi
 #audit_axioms LIFT.ISem.ofInt_mul_toNat_hi
 #audit_axioms LIFT.ISem.ofInt_neg_one
+-- milestone G2: the simulation theorem, once for every term (`ISemSim.lean`): under a simulation
+-- between two interfaces, expressions agree and a run keeps the relation with the same outcome
+#audit_axioms LIFT.ISem.Expr.eval_sim
+#audit_axioms LIFT.ISem.Stmt.exec_sim
+#audit_axioms LIFT.ISem.Stmt.run_sim

@@ -11,6 +11,7 @@ import LIFTRVSail.Bridge.FastSail
 import LIFTRVSail.Bridge.Reset
 import LIFTRVSail.Bridge.OracleStart
 import LIFTRVSail.Bridge.EndToEnd
+import LIFTRVSail.Bridge.ISemSailTerms
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -80,3 +81,34 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- end to end: from a program image, every engine (and lift_run's selected one) equals Sail's model on ClassI
 #audit_axioms LIFTRVSail.Bridge.engine_eq_sail_from_image
 #audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image
+-- milestone G2, the bridge through ISem: Sail's state as an ISem state, the simulation theorem for
+-- every term (ISemSail.lean)
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_pc
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_npc
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_rdReg
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_rdCsr_misa
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_rdMem
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_wrMem
+#audit_axioms LIFTRVSail.Bridge.arch_rdMem
+#audit_axioms LIFTRVSail.Bridge.arch_wrMem
+#audit_axioms LIFTRVSail.Bridge.sailSim
+#audit_axioms LIFTRVSail.Bridge.sail_sim
+#audit_axioms LIFTRVSail.Bridge.sail_sim_run
+-- the bridge's rewriting lemmas for Sail (ISemSailReify.lean)
+#audit_axioms LIFTRVSail.Bridge.sail_bind_apply
+#audit_axioms LIFTRVSail.Bridge.sail_shift_right_arith32
+#audit_axioms LIFTRVSail.Bridge.sail_shift_bits_right_arith32
+#audit_axioms LIFTRVSail.Bridge.Rel.update_elp_state
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_read_ok
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_write_ok
+#audit_axioms LIFTRVSail.Bridge.MemOK.urem_beq
+-- Sail's execute is each term run on Sail (generated, 46 cases), and Arch = Sail on the 46 kinds,
+-- M included (ISemSailTerms.lean)
+#audit_axioms LIFTRVSail.Bridge.sail_semOf_sound
+#audit_axioms LIFTRVSail.Bridge.semOf_csrs
+#audit_axioms LIFTRVSail.Bridge.semOf_accessOK
+#audit_axioms LIFTRVSail.Bridge.exec_isem
+#audit_axioms LIFTRVSail.Bridge.mKind_semOf
+#audit_axioms LIFTRVSail.Bridge.exec_M
+#audit_axioms LIFTRVSail.Bridge.classI_semOf
+#audit_axioms LIFTRVSail.Bridge.exec_classI_isem
