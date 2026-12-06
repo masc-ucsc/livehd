@@ -49,7 +49,9 @@ on runs of ClassI and M steps (`LIFTRVSail.Bridge.engine_eq_sail_on_classIM`), o
 device accesses that succeed, to the program's end, where it stops with `.done` as Sail's loop stops
 (`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMD`), and on runs whose steps may trap (misaligned or
 faulting loads and stores, entering the trap handler as Sail does), to the program's end
-(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMT`).
+(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMT`), and on runs with the CSR and system instructions
+(CSR accesses, ECALL, EBREAK, MRET, WFI, the fences, illegal instructions), to the program's end
+(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classS`).
 
 ## `ISem`: what one instruction does (`LIFT/ISem.lean`, milestone G1)
 

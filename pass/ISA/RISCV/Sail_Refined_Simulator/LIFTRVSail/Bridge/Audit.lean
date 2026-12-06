@@ -15,6 +15,7 @@ import LIFTRVSail.Bridge.ISemSailTerms
 import LIFTRVSail.Bridge.ClassIM
 import LIFTRVSail.Bridge.ClassIMD
 import LIFTRVSail.Bridge.ClassIMT
+import LIFTRVSail.Bridge.ClassS
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -501,3 +502,47 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classIMT
 #audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classIMT
 #audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classIMT
+-- milestone M4, the CSR and system instructions in the step: what a CSR or system instruction returns, the
+-- steps that are illegal, return ECALL's Trap or wait (WFI), the class ClassS, its step, run, engines and end
+-- to end, to the program's end (ClassS.lean)
+#audit_axioms LIFTRVSail.Bridge.toResult_cases
+#audit_axioms LIFTRVSail.Bridge.exec_result_isem
+#audit_axioms LIFTRVSail.Bridge.write_CSR_nextPC
+#audit_axioms LIFTRVSail.Bridge.align_pc_bit0
+#audit_axioms LIFTRVSail.Bridge.exec_sys_nextPC_even
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_illegal
+#audit_axioms LIFTRVSail.Bridge.try_step_illegal
+#audit_axioms LIFTRVSail.Bridge.stepNext_illegal
+#audit_axioms LIFTRVSail.Bridge.StepIllegal.agree
+#audit_axioms LIFTRVSail.Bridge.ctlResult_eq
+#audit_axioms LIFTRVSail.Bridge.exception_handler_trap_even
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_ctl
+#audit_axioms LIFTRVSail.Bridge.try_step_ctl
+#audit_axioms LIFTRVSail.Bridge.stepNext_ctl
+#audit_axioms LIFTRVSail.Bridge.StepCtl.agree
+#audit_axioms LIFTRVSail.Bridge.exec_sys_wait_nextPC
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_wait
+#audit_axioms LIFTRVSail.Bridge.addInt_one64
+#audit_axioms LIFTRVSail.Bridge.try_step_wait
+#audit_axioms LIFTRVSail.Bridge.stepNext_wait
+#audit_axioms LIFTRVSail.Bridge.StepWait.agree
+#audit_axioms LIFTRVSail.Bridge.exec_classS
+#audit_axioms LIFTRVSail.Bridge.StepT.toStepS
+#audit_axioms LIFTRVSail.Bridge.StepS.exec
+#audit_axioms LIFTRVSail.Bridge.StepS.agree
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_classS
+#audit_axioms LIFTRVSail.Bridge.try_step_eq_classS
+#audit_axioms LIFTRVSail.Bridge.stepSR_run
+#audit_axioms LIFTRVSail.Bridge.stepSE_end
+#audit_axioms LIFTRVSail.Bridge.ClassIMTRun.toClassSRun
+#audit_axioms LIFTRVSail.Bridge.ClassIMTEnd.toClassSEnd
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classS
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_classS
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classS
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_classS
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_to_end_classS
+#audit_axioms LIFTRVSail.Bridge.sail_loop_to_end_classS
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_classS
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classS
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classS
+#audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classS

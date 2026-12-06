@@ -19,7 +19,10 @@ device), and runs whose steps may trap, to the program's end; since M4's CSR and
 from a trap handler and three more outcomes, and `Arch` = Sail on the `execute` of the CSR
 instructions, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, the reserved fences and ILLEGAL, under
 `Rel` alone: Sail's CSR access check for every CSR number, its reads and writes with their
-legalizations, and MRET's return, each equal to `Arch`'s).
+legalizations, and MRET's return, each equal to `Arch`'s; and these instructions in the step: a step
+that is illegal, returns ECALL's `Trap` or waits (WFI) is one `Arch` and Sail take alike, and runs of
+ClassS steps, which may also access CSRs, return with MRET, call the environment, take a breakpoint or
+wait, equal Sail's from a program image to the program's end).
 
 | claim | status | where |
 |---|---|---|
@@ -44,10 +47,11 @@ legalizations, and MRET's return, each equal to `Arch`'s).
 | `Arch`'s `execute`, on each of the 16 CSR and system kinds (CSRRW, CSRRS, CSRRC and their immediate forms; ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, FENCE.I and FENCE with reserved fields, ILLEGAL), is its `ISem` term run on `Arch`'s machine | **proved** (M4, G1 widened), for every machine and every field value, with no assumption. `ISem` grew in place for them: the privilege (`Expr.priv`), the CSR access check (`Expr.csrOK`), a CSR read and write at a computed number (`Stmt.rdcsr`, which binds the value, `Stmt.wrcsr`), the return from a trap handler (`Stmt.xret`, which binds the pc), and the outcomes `illegal`, `wait`, `trapAt` (a trap with no value: ECALL's `Trap`). The 46 old terms and every old statement are unchanged (checked under `pp.all` and by structural hash). The reifier reads `Arch` as before, with a configuration that names the privilege (a `match` on it becomes `ite`s on `Expr.priv`; the proof cases on it), the access check, the CSR read and write, and MRET's `exception_handler` | `LIFTRVSail/ISemTerms.lean`: `sem_CSRRW.eq`, …, `semOf.sound`; `ISemIface.lean`; `pass/ISA/Shared/LIFT/ISem.lean`, `ISemReify.lean` |
 | **Sail's CSRs and MRET equal `Arch`'s, under `Rel`**: Sail's access check (`check_CSR`: the privilege, a read-only CSR not written, the CSR accessible) for **every** CSR number; its reads on the 27 CSRs accessible here; its writes on the 16 writable ones, each with Sail's legalization (`legalize_misa`, which reads `nextPC`; `legalize_mstatus`; `legalize_mie`; `legalize_mip`; `legalize_tvec`; `legalize_mcountinhibit`; `legalize_xepc`); MRET's `exception_handler` | **proved** (M4). On the 60 numbers `is_CSR_accessible` names both compute the same (S, U, F, V, Smcntrpmf, Zkr off; `counter_enabled` reads `mcounteren` = 0, so the counters are Machine-only); off them both say `false` (Sail's is `pure false` whatever the state). `Inv` holds after every write and after MRET: `legalize_mstatus` makes MPP 0b11 and MPRV 0 (U and S off), `legalize_tvec` keeps a direct or vectored mode, MRET's new privilege is MPP's, 0b00 or 0b11 by `Inv` (never Sail's internal error on 0b10). Sail's CSR callbacks look the name up and change nothing. Stepped by rewriting; no proof unfolds `bind` | `Bridge/Csr.lean`: `Rel.checkCsr`, `Rel.isCsrAccessible`, `Rel.readCsr`, `Rel.writeCsr`, `Rel.legalizeMstatus`, `legalize_mstatus_mpp`, `legalize_tvec_mode`, `Rel.exception_handler_mret` |
 | **`Arch` equals Sail's `execute` on the CSR and system instructions**, in M2.4's form `ExecRel`: Sail returns `Arch`'s result (retire; `Illegal_Instruction` for a CSR access the check refuses, MRET from User, SRET, WFI from User, ILLEGAL; `Trap` for ECALL; `Memory_Exception` for EBREAK; `Enter_Wait` for WFI from Machine) and a state related to `Arch`'s machine after it, frame kept | **proved** (M4), under `Rel` alone (no side condition), on G2's route: G1's terms, the simulation (above), and Sail's `execute` on each kind equal to its term on Sail's state (`ISemSailSys.lean`: the bridge tactic, with a configuration that cases on the privilege where a branch reads it, and for MRET and the CSR instructions the equations above in its context) | `Bridge/ISemSailTerms.lean`: `exec_sys`, `sysKind`; `Bridge/ISemSailSys.lean`: `sail_sem_<NAME>` |
+| **The CSR and system instructions as steps, and `Arch`, every engine with the contract and `lift_run` equal to Sail's model on runs with them, to the program's end** (`ClassSRun`, `ClassSEnd`: each step a ClassI, M, CSR or system instruction (`classS`) whose load or store is `MemOK`, `DevOK`, `MisOK` or `FaultOK`) | **proved** (M4, CSR and system instructions). A CSR or system instruction's `execute` returns one of five results (`exec_result_isem`, from G1's terms), and each is a step both `try_step`s take alike (`StepAgree`): it retires (`StepOK`; `nextPC` stays even, `exec_sys_nextPC_even`: MRET's target is `align_pc mepc`); it is illegal (`StepIllegal`: `handle_exception` with the instruction's bits as `mtval`, then `tick_pc`, `minstret` not counted); it returns ECALL's `Trap` (`StepCtl`: `exception_handler` on the result's privilege, control and pc, then `set_next_pc` and `tick_pc`); it traps with EBREAK's `Memory_Exception` (`StepTrap`); or it waits (`StepWait`: WFI from Machine; `wait_is_nop`, so the hart does not wait and the step counts as retired). `Inv` after each step comes with `Rel` (the CSR writes and MRET keep it, above). Every run of the class with traps is one (`ClassIMTRun.toClassSRun`, `ClassIMTEnd.toClassSEnd`). Same assumptions as `lift_eq_sail_to_end_from_image_classIMT` | `Bridge/ClassS.lean`: `lift_eq_sail_to_end_from_image_classS`, `lift_exit_eq_sail_to_end_classS`, `lift_eq_sail_from_image_classS`, `engine_eq_sail_to_end_classS`, `arch_eq_sail_on_classS`, `try_step_eq_classS`, `StepS.agree`, `StepIllegal`, `try_step_illegal`, `StepCtl`, `try_step_ctl`, `StepWait`, `try_step_wait` |
 | A load or store to the ROM (0x1000, 4 KiB) | **not covered**, and not true as the models stand: `Arch` reads its total memory (0 where the image has no byte), Sail's memory fails on a byte never written (lean-sail's `readByte`, `OutOfMemoryRange`) and the oracle writes no ROM byte (`Oracle/Start.lean`); a scratch evaluation from the oracle's start gives `Arch` 0 and Sail the error `4096 Out of Memory Range`. `Rel` relates RAM bytes only and `Frame` keeps every other byte, while both models let a store write the ROM; covering it would change `Rel` | — |
 | The same on compressed instructions (`C_ILLEGAL`, `C_UNSUPPORTED`) and the RV64 load shape LWU (never decoded) | **not covered**: `semOf` gives `none` (M4: C) | — |
 | The compiled `ISem` terms (`Stmt.exec` as native code) agree with `Arch` | **tested**: the 62 terms against `Arch.execute` on 500 random machines each (a random privilege, Machine mostly; the CSR instructions on a CSR number `Arch` names half the time), `semOf`'s dispatch, six wrong pairs caught; the proof step refuses a wrong term | `tests/isem_test.sh` (quick tier, `lift_isem`) |
-| `Arch` equals Sail on every other step: CSR instructions, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, illegal instructions, fetch faults, interrupts (a run with one such step is outside `ClassIMTRun`; M steps are proved since M4's first slice, the device accesses that succeed since M4's device accesses, and the loads and stores that trap, with the trap entry, since M4's traps, above; the `execute` of the CSR and system instructions since M4's CSR slice, above) | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
+| `Arch` equals Sail on every other step: fetch faults, interrupts, compressed instructions (a run with one such step is outside `ClassSRun`; M steps are proved since M4's first slice, the device accesses that succeed since M4's device accesses, the loads and stores that trap, with the trap entry, since M4's traps, and the CSR and system instructions (CSR accesses, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, illegal instructions), their `execute` and their steps, since M4's CSR slice, above) | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
 | Compressed (C) instructions | **not run**: `Arch` and `Fast` stop at the first one (M4) | — |
 | The start: `Arch.init` and Sail's start sequence give related states | **proved** for a Sail state whose registers are at their reset values (`RegsAtReset`) and whose RAM holds the image's memory at every byte; and so for the oracle's own start state with the whole RAM filled (`fill:2097152`, 2 GiB), for an image whose entry is even. What remains: the oracle fills 64 KiB by default (`fill:64`). Its start state is the same on every byte it has and lacks the others, so `Rel` does not hold there; that a run reading only bytes it has is the same run is **tested, not proved** (a read of another byte stops the oracle with an error). The lockstep compares the start at step 0 | `Bridge/Reset.lean`: `startSeq_rel`; `Bridge/OracleStart.lean`: `initRegs_atReset`, `initMem_ram`, `oracle_start_rel` |
 | The loader builds well-formed pages, and their view is the image's memory | **proved** for every image: the pages are well formed (`PagesOK`), and their view is `imageMem img`, the last covering segment's byte at each address below 2^32 (0 where no segment covers it) | `Proof/Loader.lean`: `pagesOf_ok`, `viewMem_pagesOf` |
@@ -101,7 +105,24 @@ It may retire or trap: a trapping step enters the trap handler (`mcause`, `mepc`
 Machine mode, the pc at `mtvec`'s vector) as Sail does. `ClassIMTRun` and `ClassIMTEnd n` ask that of
 the run's steps as `ClassIMDRun` and `ClassIMDEnd` do; every `ClassIMDRun` from a related state is a
 `ClassIMTRun`. Programs that take a trap usually run a handler written with CSR instructions and
-return with `mret`, which are outside the class (M4's next part).
+return with `mret`, which are outside the class (they are in ClassS, below).
+
+**ClassS: ClassI, M, devices, traps, and the CSR and system instructions** (`Bridge/ClassS.lean`), the
+class of the `_classS` theorems: a step is a `StepS` step when it has no pending interrupt, a 32-bit
+instruction fetched from RAM, a ClassI, M, CSR or system instruction (`classS`: also CSRRW, CSRRS, CSRRC
+and their immediate forms, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, the reserved fences, and
+ILLEGAL, an encoding the decoder does not know), and its load or store is `MemOK`, `DevOK`, misaligned or
+faulting. It may retire; trap with a value (a load or store, EBREAK) or with none (ECALL), entering the
+trap handler as Sail does; be illegal (a CSR access the check refuses: a CSR absent here, a write to a
+read-only one, too low a privilege; MRET from User; SRET; WFI from User), entering the trap with the
+instruction's bits in `mtval`; or wait (WFI from Machine, counted as retired: the platform's
+`wfi_is_nop`). `ClassSRun` and `ClassSEnd n` ask that of the run's steps as `ClassIMTRun` and
+`ClassIMTEnd` do; every `ClassIMTRun` is a `ClassSRun`. The instructions of a program with its own trap
+handler (CSR set-up, a trap, the handler's `csrr`, `mret`) and of riscv-tests' `p` environment (CSR
+writes, `csrw` to CSRs absent here, which trap as illegal, `mret` to the test, `ecall` at its end) are
+all in the class. That a given program's run is a `ClassSRun` (no pending interrupt at any step, every
+fetch from RAM, no compressed instruction) is a fact about that run: the lockstep tests check it, the
+theorems take it as their hypothesis.
 
 **Words used above.**
 - *Pages:* `Fast`'s memory, 2^20 pages of 4 KiB, each a `ByteArray`. A page never written is empty
@@ -473,7 +494,32 @@ G1's table grew by 16 kinds (above); G2 covers them on the same route, under `Re
   the CSR instructions the equations above are put in its context first.
 - **Composition:** the old theorems over `semOf` take the new rows (`sail_semOf_sound`, `semOf_csrs`,
   `semOf_accessOK` and the device and trap forms), and `exec_sys` gives `ExecRel` for every new kind.
-- **Not covered yet:** these steps in the step and run theorems (next part of M4), interrupts, C.
+- **In the step and run theorems** (`Bridge/ClassS.lean`): `exec_result_isem` (from G1: an `ISem` kind's
+  `execute` returns one of `toResult`'s five forms), and a producer of `StepAgree` for each result the
+  earlier steps did not have: `StepIllegal` (`try_step_illegal`: both `try_step`s run `handle_exception`
+  with the instruction's bits, slice 2's `Rel.handle_exception`), `StepCtl` (`try_step_ctl`: ECALL's
+  `Trap` through slice 2's `Rel.exception_handler_trap`, then `set_next_pc`), `StepWait` (`try_step_wait`:
+  `wait_is_nop`, the step counted as retired, the machine after it `stepResult`); a retiring CSR access,
+  MRET or fence is `StepOK`, EBREAK `StepTrap`. `StepS.agree` picks the right one; `ClassSRun := RunOf
+  StepSR`, `ClassSEnd := RunEndAny StepSR StepSE`, and the run, engine and end-to-end theorems are
+  instances of the generic ones (`StepRunAny`, `StepEndAny`), as for ClassIMT:
+  ```lean
+  theorem lift_eq_sail_to_end_from_image_classS {name : String} {b : AnyEngine RefState}
+      (hsel : selectEngine name = .ok b) (img : HDLProof.Run.Image) (tohost : Option Nat)
+      (heven : img.entry % 2 = 0) (n : Nat) (hc : ClassSEnd n (archStart img tohost)) :
+      ∃ a' i' s', Rel a' s' ∧ a'.htif.done = true ∧
+        (∀ r, (startSeq img.entry tohost >>= fun _ => loop.while_0 (n + 1 + r) (0, 0))
+            (startState img ramKiB) = .ok (i', 0) s') ∧
+        (n + 1 ≤ 2 ^ 62 → (startSeq img.entry tohost >>= fun _ => loop ()) (startState img ramKiB) = .ok () s') ∧
+        ∀ r, b.engine.view (b.engine.run (b.engine.load img tohost) (n + 2 + r)).1 =
+            (if i' + 1 = 2 then (Arch.tick_clock a', 0) else (a', i' + 1)) ∧
+          (b.engine.run (b.engine.load img tohost) (n + 2 + r)).2 = (.done, r + 1)
+  ```
+  (`Oracle.` prefixes dropped here), and `lift_exit_eq_sail_to_end_classS` states the verdict. Every
+  ClassIMT run is a ClassS run (`ClassIMTRun.toClassSRun`, `ClassIMTEnd.toClassSEnd`), so these contain the
+  ClassIMT theorems. Sail's monad stepped by rewriting (`sail_rw`).
+- **Cost:** `ClassS` 1.4 s with lake; the bridge's gate has 480 lines, each with only the standard axioms.
+- **Not covered:** fetch faults, interrupts, compressed instructions, the ROM.
 
 ## M in the step and run theorems (milestone M4, first slice)
 
@@ -673,10 +719,9 @@ auxiliary matchers of old pattern-matching proofs that are now instances of the 
 - **Cost:** `Trap` 14 s (most of it relating `Arch`'s machine after each of the eight writes),
   `ISemSailTrap` 4.2 s, `Fault` 1.1 s, `ClassIMT` 0.7 s with lake on an unloaded machine; the bridge's
   gate has 346 lines, each with only the standard axioms.
-- **Not covered:** a program that handles its trap: a handler uses CSR instructions and returns with
-  `mret` (M4's next part, which this trap path serves); fetch faults, illegal instructions, ECALL and
-  EBREAK as steps (the trap path covers their entry, their step lemmas are not written); interrupts;
-  compressed instructions; the ROM.
+- **Not covered here:** a program that handles its trap (a handler uses CSR instructions and returns
+  with `mret`), and illegal instructions, ECALL and EBREAK as steps: since covered by M4's CSR and system
+  instructions (`Bridge/ClassS.lean`, above); fetch faults; interrupts; compressed instructions; the ROM.
 
 ## The link to the RTL (milestone M3)
 
@@ -740,7 +785,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 | M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
 | M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
-| M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | M proved: its `execute` through `ISem` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem (`Bridge/ClassIM.lean`, `lift_eq_sail_from_image_classIM`). Device accesses that succeed (LW, SW at the CLINT and HTIF) proved, and runs with them to the program's real end (HTIF's `done`, the exit code), from a program image (`Bridge/ClassIMD.lean`, `lift_eq_sail_to_end_from_image_classIMD`); the ROM not covered (`Rel` relates RAM only; Sail has no ROM byte). Traps in the step proved: Sail's trap entry (`handle_exception`) is `Arch`'s, misaligned and faulting loads and stores, and runs whose steps may trap, to the program's end (`Bridge/Trap.lean`, `Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`). CSR and system instructions: their `execute` proved against Sail through `ISem` (`exec_sys`; Sail's CSR access check for every number, its reads, writes and legalizations, MRET's return: `Bridge/Csr.lean`). The rest open: these steps in the run theorems, interrupts, C |
+| M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | M proved: its `execute` through `ISem` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem (`Bridge/ClassIM.lean`, `lift_eq_sail_from_image_classIM`). Device accesses that succeed (LW, SW at the CLINT and HTIF) proved, and runs with them to the program's real end (HTIF's `done`, the exit code), from a program image (`Bridge/ClassIMD.lean`, `lift_eq_sail_to_end_from_image_classIMD`); the ROM not covered (`Rel` relates RAM only; Sail has no ROM byte). Traps in the step proved: Sail's trap entry (`handle_exception`) is `Arch`'s, misaligned and faulting loads and stores, and runs whose steps may trap, to the program's end (`Bridge/Trap.lean`, `Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`). CSR and system instructions: their `execute` proved against Sail through `ISem` (`exec_sys`; Sail's CSR access check for every number, its reads, writes and legalizations, MRET's return: `Bridge/Csr.lean`), and as steps: runs of ClassS steps (with CSR accesses, ECALL, EBREAK, MRET, WFI, the fences and illegal instructions, besides traps and device accesses) from a program image to the program's end (`Bridge/ClassS.lean`, `lift_eq_sail_to_end_from_image_classS`). The rest open: interrupts, C |
 | M5 | speed O2 and O3 | |
 | M6 | checkpoints, the paged-memory default, format documents | |
 
@@ -768,7 +813,8 @@ step makes (interrupts, the HTIF window, the clock tick).
 misaligned and faulting loads and stores; `ISemSailTrap.lean`, G2's route widened to them, with its
 control; `ClassIMT.lean`, the class with traps and its theorems to the end); the CSR and system
 instructions (M4: `Csr.lean`, Sail's CSR access check, reads, writes and MRET under `Rel`;
-`ISemSailSys.lean`, Sail's `execute` on each new kind as its term); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
+`ISemSailSys.lean`, Sail's `execute` on each new kind as its term; `ClassS.lean`, these instructions as
+steps, and the class with them, to the program's end); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
 | `LIFTRVSail/Oracle/` | `lift_oracle`: the Sail model as a test oracle on an ELF, and its self-test (`Start.lean`: its start memory, start state and start sequence, which the bridge's start theorem names; `Asm.lean`: RV32I, M and Zicsr encoders for programs assembled at test time; `Regs.lean`: generated by `Sail/intake/gen_regs.py`). `lift_lockstep` (`Lockstep.lean`): `Arch` and the Sail model side by side, compared after every step (pc, x1..x31, the privilege, every CSR `Arch` models, HTIF, the bytes each store wrote, and the Sail registers `Arch` takes as constants); its programs (`Programs.lean`: directed self-tests and random programs from a seed) | lake |
 | `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`, through the engine harness: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `engine_lockstep.lean` (any two engines: self-tests, control, random programs, whole runs, an ELF) with `engine_lockstep_test.sh` (quick tier: the control on both orders, the self-tests with `arch` under test, whole runs of 29 programs, the selector's refusal) and `engine_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run engine:arch` on the 63 riscv-tests, its commit logs against `engine:fast`'s, and `arch` against `fast` step by step); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: Sail's generated loop, `lift_oracle loop:sail` and `loop:fuel`, against the oracle's step driver: the same verdict and `minstret`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms; since G2 that build includes the bridge through `ISem` and its control, `#isem_bridge_refuses`); `isem_random.lean` with `isem_test.sh` (quick tier, `lift_isem`: the 62 `ISem` terms against `Arch.execute`, native, on 500 random machines each; `semOf`'s dispatch; six wrong pairs that must be caught; the 28 rows that can trap (or end otherwise than retiring) did; the proof step, `isem_prove`, refuses SLT against SLTU's term) | — |
 

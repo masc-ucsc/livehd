@@ -174,15 +174,20 @@ once (`Rel.handle_exception`, `Bridge/Trap.lean`), and the run theorems are prov
 instances): runs whose steps may trap go from a program image to the program's end with Sail
 (`Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`).
 
+Since M4's CSR and system instructions the table's 16 new kinds are in the step and run theorems too:
+G1 gives each kind's result as its term's outcome (`exec_result_isem`: retire, illegal, a trap with or
+without a value, wait), and each result is a step `Arch` and Sail take alike (`StepAgree`): the new ones
+are an illegal instruction (`StepIllegal`), ECALL's `Trap` (`StepCtl`) and WFI's wait (`StepWait`), with
+no change to the run. Runs of ClassS steps go from a program image to the program's end with Sail
+(`Bridge/ClassS.lean`, `lift_eq_sail_to_end_from_image_classS`).
+
 ### What is left
 
 - The ROM: `Rel` relates RAM bytes only, and Sail's memory has no ROM byte at the oracle's start
   (route README).
-- For M4, the same scheme covers the CSR instructions once `ISem` has the statements G1 lists (a read
-  after a write, outcomes other than a trap with a value); the relation `Rel` already covers the
-  whole state, and the simulation needs only the new operations' lemmas. Every further class of steps
-  (retiring or trapping, ECALL's `Trap` result through `Rel.exception_handler_trap`) enters the step
-  and run theorems through `StepAgree`, with no change to the run.
+- For M4, interrupts and compressed instructions. A pending interrupt is a step of its own
+  (`handle_interrupt`, not an instruction's `execute`); like every other class of steps it enters the
+  run theorems through `StepAgree`, with no change to the run.
 
 ## G3: the verified compiler `ISem` → fast code
 
