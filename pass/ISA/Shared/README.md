@@ -45,9 +45,11 @@ The format, the theorems and how to add an engine: `../formats/isa_engine.md`.
 
 What follows from the contract is proved once per ISA, not per engine. RISC-V route 1: every engine
 with the contract equals Sail's model on ClassI runs (`LIFTRVSail.Bridge.engine_eq_sail_on_classI`),
-on runs of ClassI and M steps (`LIFTRVSail.Bridge.engine_eq_sail_on_classIM`), and on runs with the
+on runs of ClassI and M steps (`LIFTRVSail.Bridge.engine_eq_sail_on_classIM`), on runs with the
 device accesses that succeed, to the program's end, where it stops with `.done` as Sail's loop stops
-(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMD`).
+(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMD`), and on runs whose steps may trap (misaligned or
+faulting loads and stores, entering the trap handler as Sail does), to the program's end
+(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMT`).
 
 ## `ISem`: what one instruction does (`LIFT/ISem.lean`, milestone G1)
 

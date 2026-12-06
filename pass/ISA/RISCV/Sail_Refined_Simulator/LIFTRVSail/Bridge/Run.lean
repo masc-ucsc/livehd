@@ -24,6 +24,13 @@ the run needs less: that HTIF has not signalled the end after the step (`StepRun
 are proved once for that (`loopBody_run`, `arch_eq_sail_on_run`, `sail_loop_on_run`), and the
 `StepSound` forms above are their instances (`StepSound.run`), statements unchanged. The class with
 device accesses (`ClassIMD.lean`) is a `StepRun` instance.
+
+A step whose instruction traps (milestone M4: traps) does not retire, so its result is not
+`stepResult`. The run needs of a step only that `Arch` and Sail agree on it (`StepAgree`, with the
+machine after the step `stepNext`, `Step.lean`), and that HTIF still runs after it (`StepRunAny P`).
+The run theorems are proved once for that (`loopBody_any`, `arch_eq_sail_on_any`, `sail_loop_on_any`);
+the `StepRun` forms are their instances (`StepRun.toAny`), statements unchanged. The class with traps
+(`ClassIMT.lean`) is a `StepRunAny` instance.
 -/
 import LIFTRVSail.Bridge.Step
 import LIFTRVSail.Bridge.Loop
@@ -110,11 +117,48 @@ theorem StepSound.run (hP : StepSound P) : StepRun P where
   ok := hP.ok
   done := fun hs hd => by rw [hP.htif hs]; exact hd
 
+/-- **What the run theorems use of the steps they take, whatever a step's result** (milestone M4:
+traps): from a machine with the invariants, `Arch` and Sail agree on a `P` step (`StepAgree`: it may
+retire or trap), and HTIF has not signalled the end after it when it had not before. `StepRun` gives it
+(`StepRun.toAny`). -/
+structure StepRunAny (P : Arch.Machine → Prop) : Prop where
+  ok : ∀ {a}, P a → Inv a → StepAgree a
+  done : ∀ {a}, P a → Inv a → a.htif.done = false → (stepNext a).htif.done = false
+
+/-- Steps that retire and keep HTIF running (`StepRun`) are steps of any result that keep it running. -/
+theorem StepRun.toAny (hP : StepRun P) : StepRunAny P where
+  ok := fun hs hinv => (hP.ok hs hinv).agree hinv
+  done := fun hs hinv hd => by rw [stepNext_of (hP.ok hs hinv) hinv]; exact hP.done hs hd
+
+/-- The driver's step on a step `Arch` and Sail agree on: `try_step`, then `tick_clock` every 2 steps. -/
+theorem arch_driverStep_agree (hs : StepAgree a) (i : Nat) :
+    Arch.driverStep a i = some (if i + 1 = 2 then (Arch.tick_clock (stepNext a), 0) else (stepNext a, i + 1)) := by
+  simp only [Arch.driverStep, hs.arch, Arch.plat_insns_per_tick]
+  by_cases hi : i = 1 <;> simp_all
+
+/-- One iteration of Sail's loop (`loop.while_body_0`) on a `P` step (`StepRunAny`). -/
+theorem loopBody_any (hP : StepRunAny P) (h : Rel a s) (hs : P a) (hd : a.htif.done = false) (i k : Nat) :
+    ∃ s', loop.while_body_0 (i, k) s =
+        EStateM.Result.ok ((if i + 1 = 2 then (Arch.tick_clock (stepNext a), 0) else (stepNext a, i + 1)).2, k) s' ∧
+      Rel (if i + 1 = 2 then (Arch.tick_clock (stepNext a), 0) else (stepNext a, i + 1)).1 s' ∧ Frame s s' := by
+  obtain ⟨s1, hstep, h1, hf1⟩ := (hP.ok hs h.inv).sail s h k
+  have hd1 : (stepNext a).htif.done = false := hP.done hs h.inv hd
+  by_cases hi : i + 1 = 2
+  · have hi' : i = 1 := by omega
+    obtain ⟨s2, htick, h2, hf2⟩ := h1.tick_clock
+    refine ⟨s2, ?_, by simpa [hi] using h2, hf1.trans hf2⟩
+    sail_simp [loop.while_body_0, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick,
+      hi, hi', htick]
+  · have hi' : ¬i = 1 := by omega
+    refine ⟨s1, ?_, by simpa [hi] using h1, hf1⟩
+    sail_simp [loop.while_body_0, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick,
+      hi, hi']
+
 /-- The driver's step on a `P` step (`StepRun`): `try_step`, then `tick_clock` every 2 steps. -/
 theorem arch_driverStep_run (hP : StepRun P) (hs : P a) (hinv : Inv a) (i : Nat) :
     Arch.driverStep a i = some (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)) := by
-  simp only [Arch.driverStep, arch_try_step_of (hP.ok hs hinv) hinv, Arch.plat_insns_per_tick]
-  by_cases hi : i = 1 <;> simp_all
+  rw [← stepNext_of (hP.ok hs hinv) hinv]
+  exact arch_driverStep_agree ((hP.ok hs hinv).agree hinv) i
 
 /-- The driver's step on a `P` step: `try_step`, then `tick_clock` every 2 steps. -/
 theorem arch_driverStep_of (hP : StepSound P) (hs : P a) (hinv : Inv a) (i : Nat) :
@@ -131,18 +175,8 @@ theorem loopBody_run (hP : StepRun P) (h : Rel a s) (hs : P a) (hd : a.htif.done
     ∃ s', loop.while_body_0 (i, k) s =
         EStateM.Result.ok ((if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).2, k) s' ∧
       Rel (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1 s' ∧ Frame s s' := by
-  obtain ⟨s1, hstep, h1, hf1⟩ := try_step_of h (hP.ok hs h.inv) k
-  have hd1 : (stepResult a).htif.done = false := hP.done hs hd
-  by_cases hi : i + 1 = 2
-  · have hi' : i = 1 := by omega
-    obtain ⟨s2, htick, h2, hf2⟩ := h1.tick_clock
-    refine ⟨s2, ?_, by simpa [hi] using h2, hf1.trans hf2⟩
-    sail_simp [loop.while_body_0, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick,
-      hi, hi', htick]
-  · have hi' : ¬i = 1 := by omega
-    refine ⟨s1, ?_, by simpa [hi] using h1, hf1⟩
-    sail_simp [loop.while_body_0, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick,
-      hi, hi']
+  rw [← stepNext_of (hP.ok hs h.inv) h.inv]
+  exact loopBody_any hP.toAny h hs hd i k
 
 /-- One iteration of Sail's loop (`loop.while_body_0`) on a `P` step. -/
 theorem loopBody_of (hP : StepSound P) (h : Rel a s) (hs : P a) (hd : a.htif.done = false) (i k : Nat) :
@@ -187,6 +221,34 @@ theorem RunOf.mono {Q : Arch.Machine → Prop} (hPQ : ∀ {a}, P a → Q a) :
   | 0, _, _ => trivial
   | _ + 1, (_, _), ⟨hs, hr⟩ => ⟨hPQ hs, fun q hq => RunOf.mono hPQ (hr q hq)⟩
 
+/-- **`arch_eq_sail_on`, for any steps with `StepRunAny`** (`Arch` and Sail agree on each step, which
+may retire or trap; HTIF still running after it). If each of `Arch`'s first `n` driver steps from
+`(a, i)` is a `P` step, `Rel a s` holds and HTIF has not signalled the end, then `n` iterations of
+Sail's loop from `s` (`loop.while_0 n`, the loop variables `(i, k)`) and `n` driver steps of `Arch`
+end in related states, with the same tick count, Sail's step number unchanged, the frame kept, and
+HTIF still running. -/
+theorem arch_eq_sail_on_any (hP : StepRunAny P) : ∀ (n : Nat) (a : Arch.Machine) (i k : Nat) (s : St),
+    Rel a s → a.htif.done = false → RunOf P n (a, i) →
+    ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧
+      loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false
+  | 0, a, i, k, s, h, hd, _ => ⟨a, i, s, rfl, rfl, h, Frame.refl s, hd⟩
+  | n + 1, a, i, k, s, h, hd, ⟨hs, hrest⟩ => by
+    obtain ⟨s1, hb, h1, hf1⟩ := loopBody_any hP h hs hd i k
+    have hdrv := arch_driverStep_agree (hP.ok hs h.inv) i
+    have hd1 : (if i + 1 = 2 then (Arch.tick_clock (stepNext a), 0) else (stepNext a, i + 1)).1.htif.done =
+        false := by
+      split <;> simp only [tick_clock_htif, hP.done hs h.inv hd]
+    generalize (if i + 1 = 2 then (Arch.tick_clock (stepNext a), 0) else (stepNext a, i + 1)) = p
+      at hb h1 hdrv hd1
+    obtain ⟨a', i', s', hrun, hsail, h', hf', hd'⟩ :=
+      arch_eq_sail_on_any hP n p.1 p.2 k s1 h1 hd1 (hrest _ hdrv)
+    refine ⟨a', i', s', ?_, ?_, h', hf1.trans hf', hd'⟩
+    · simp only [archRunN, hdrv, Option.bind_some]; exact hrun
+    · have hdone := h.readReg .htif_done _ rfl
+      simp only [expect, hd] at hdone
+      rw [loop_while_succ]
+      sail_simp [loop.while_cond_0, hdone, hb, hsail]
+
 /-- **`arch_eq_sail_on`, for any steps with `StepRun`** (each step `StepOK`, HTIF still running after
 it). If each of `Arch`'s first `n` driver steps from `(a, i)` is a `P` step, `Rel a s` holds and HTIF
 has not signalled the end, then `n` iterations of Sail's loop from `s` (`loop.while_0 n`, the loop
@@ -195,24 +257,8 @@ Sail's step number unchanged, the frame kept, and HTIF still running. -/
 theorem arch_eq_sail_on_run (hP : StepRun P) : ∀ (n : Nat) (a : Arch.Machine) (i k : Nat) (s : St),
     Rel a s → a.htif.done = false → RunOf P n (a, i) →
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧
-      loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false
-  | 0, a, i, k, s, h, hd, _ => ⟨a, i, s, rfl, rfl, h, Frame.refl s, hd⟩
-  | n + 1, a, i, k, s, h, hd, ⟨hs, hrest⟩ => by
-    obtain ⟨s1, hb, h1, hf1⟩ := loopBody_run hP h hs hd i k
-    have hdrv := arch_driverStep_run hP hs h.inv i
-    have hd1 : (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1.htif.done =
-        false := by
-      split <;> simp only [tick_clock_htif, hP.done hs hd]
-    generalize (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)) = p
-      at hb h1 hdrv hd1
-    obtain ⟨a', i', s', hrun, hsail, h', hf', hd'⟩ :=
-      arch_eq_sail_on_run hP n p.1 p.2 k s1 h1 hd1 (hrest _ hdrv)
-    refine ⟨a', i', s', ?_, ?_, h', hf1.trans hf', hd'⟩
-    · simp only [archRunN, hdrv, Option.bind_some]; exact hrun
-    · have hdone := h.readReg .htif_done _ rfl
-      simp only [expect, hd] at hdone
-      rw [loop_while_succ]
-      sail_simp [loop.while_cond_0, hdone, hb, hsail]
+      loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false :=
+  arch_eq_sail_on_any hP.toAny
 
 /-- **`arch_eq_sail_on`, for any steps with `StepSound`.** If each of `Arch`'s first `n` driver
 steps from `(a, i)` is a `P` step, `Rel a s` holds and HTIF has not signalled the end, then `n`
@@ -236,6 +282,21 @@ theorem arch_eq_sail_on_classI : ∀ (n : Nat) (a : Arch.Machine) (i k : Nat) (s
       loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false :=
   fun n a i k s h hd hc => arch_eq_sail_on_of stepI_sound n a i k s h hd hc.runOf
 
+/-- **Sail's `loop` on `P` steps (`StepRunAny`: each may retire or trap).** Sail's own top-level
+`loop`, run from a state `s` related to `a` with HTIF running, starts with `n ≤ 2 ^ 62` iterations
+that follow `n` driver steps of `Arch` from `(a, 0)`, each a `P` step: it is then in a state `s'`
+related to `Arch`'s, with the frame kept, and continues with the rest of its fuel from the loop
+variables `(i', 0)`. -/
+theorem sail_loop_on_any (hP : StepRunAny P) (n : Nat) (hn : n ≤ 2 ^ 62) (a : Arch.Machine) (s : St)
+    (h : Rel a s) (hd : a.htif.done = false) (hc : RunOf P n (a, 0)) :
+    ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel a' s' ∧ Frame s s' ∧
+      loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s' := by
+  obtain ⟨a', i', s', hrun, hsail, h', hf, _⟩ := arch_eq_sail_on_any hP n a 0 0 s h hd hc
+  refine ⟨a', i', s', hrun, h', hf, ?_⟩
+  rw [loop_prefix n hn]
+  show EStateM.bind (loop.while_0 n (0, 0)) _ s = _
+  simp only [EStateM.bind, hsail]
+
 /-- **Sail's `loop` on `P` steps (`StepRun`).** Sail's own top-level `loop`, run from a state `s`
 related to `a` with HTIF running, starts with `n ≤ 2 ^ 62` iterations that follow `n` driver steps of
 `Arch` from `(a, 0)`, each a `P` step: it is then in a state `s'` related to `Arch`'s, with the frame
@@ -243,12 +304,8 @@ kept, and continues with the rest of its fuel from the loop variables `(i', 0)`.
 theorem sail_loop_on_run (hP : StepRun P) (n : Nat) (hn : n ≤ 2 ^ 62) (a : Arch.Machine) (s : St)
     (h : Rel a s) (hd : a.htif.done = false) (hc : RunOf P n (a, 0)) :
     ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel a' s' ∧ Frame s s' ∧
-      loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s' := by
-  obtain ⟨a', i', s', hrun, hsail, h', hf, _⟩ := arch_eq_sail_on_run hP n a 0 0 s h hd hc
-  refine ⟨a', i', s', hrun, h', hf, ?_⟩
-  rw [loop_prefix n hn]
-  show EStateM.bind (loop.while_0 n (0, 0)) _ s = _
-  simp only [EStateM.bind, hsail]
+      loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s' :=
+  sail_loop_on_any hP.toAny n hn a s h hd hc
 
 /-- **Sail's `loop` on `P` steps.** Sail's own top-level `loop`, run from a state `s` related to `a`
 with HTIF running, starts with `n ≤ 2 ^ 62` iterations that follow `n` driver steps of `Arch` from

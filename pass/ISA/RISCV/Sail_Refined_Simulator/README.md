@@ -6,13 +6,15 @@ the way.
 ## What is proved, and what is not
 
 Kept current: any commit that adds, widens or narrows a theorem, or removes an assumption, updates
-this section in the same commit. Status on 2026-12-05 (milestones M2.5, G1 and G2; Sail's `loop`
+this section in the same commit. Status on 2026-12-06 (milestones M2.5, G1 and G2; Sail's `loop`
 total since the Sail backend patch 0002; the loader and the start proved, and the end-to-end
 theorem from a program image; since G2, `Arch` = Sail on the `execute` of every `ISem` kind, M
 included; since M4's first slice, M in the step and run theorems: a run of ClassI and M steps equals
 Sail's, from the step to the end-to-end theorem; since M4's device accesses, the loads and stores
 that succeed on the CLINT or HTIF, and with them the program's end: from a program image to HTIF's
-`done`, `lift_run` and Sail's own `loop` end together, with the same exit code).
+`done`, `lift_run` and Sail's own `loop` end together, with the same exit code; since M4's traps,
+Sail's trap entry, the loads and stores that trap (misaligned, or refused by a device, or to no
+device), and runs whose steps may trap, to the program's end).
 
 | claim | status | where |
 |---|---|---|
@@ -31,15 +33,17 @@ that succeed on the CLINT or HTIF, and with them the program's end: from a progr
 | **`Arch`, every engine with the contract and `lift_run` equal Sail's model on runs of ClassI and M steps** (`ClassIMRun`: each step as in ClassI, below, but the instruction is ClassI or one of the 8 kinds of M), from the step lemma to the end-to-end theorem from a program image | **proved** (M4, first slice). Each statement is its ClassI theorem's with `StepIM`/`ClassIMRun` for `StepI`/`ClassIRun`, under the same assumptions. On M the execute lemma is `exec_M` (G2), the side conditions (`ExecSide`, `MemSide`) are `True`, nothing is stored and the next pc is pc + 4 (`exec_M_nextPC`, `exec_M_htif`). The step and run theorems are proved once for any steps with `StepSound` (each step is `StepOK`: no pending interrupt, `FetchOK`, it retires, the execute lemma from every related state, `nextPC` even; and it leaves HTIF alone); ClassI and ClassI-and-M are its two instances, and every ClassI statement is unchanged. A ClassI run is a ClassI-and-M run (`ClassIRun.toClassIMRun`), and every M instruction the decoder makes is in the class (`decode_MUL_mKind`) | `Bridge/ClassIM.lean`: `try_step_eq_classIM`, `arch_try_step_classIM`, `arch_eq_sail_on_classIM`, `sail_loop_on_classIM`, `engine_eq_sail_on_classIM`, `fastEngine_eq_sail_on_classIM`, `archEngine_eq_sail_on_classIM`, `fast_eq_sail_on_classIM`, `engine_eq_sail_from_image_classIM`, `lift_eq_sail_from_image_classIM`; the generic forms in `Bridge/Step.lean` (`StepOK`, `try_step_of`), `Run.lean` (`StepSound`, `RunOf`, `arch_eq_sail_on_of`, `sail_loop_on_of`), `FastSail.lean` (`engine_eq_sail_on_of`), `EndToEnd.lean` (`lift_eq_sail_from_image_of`) |
 | **`Arch` equals Sail on a load or store that succeeds on a device** (`DevOK`: LW or SW, aligned, at a CLINT register, `msip`, `mtimecmp` and its high half, `mtime` and its high half, or at HTIF's `tohost` or `tohost + 4`), in M2.4's form `ExecRel`: a load returns the device's value; a store writes the device (`mip` through `clint_dispatch`, `mtimecmp`, `mtime`; HTIF's `tohost`, and the command a complete write runs: device 0 with payload bit 0 sets `done` and `exit_code = payload >> 1`, device 1 (the console) runs `reset_htif`) | **proved** (M4, device accesses), under `Rel` and `DevSide` (the access is `DevOK`), on G2's route: a wider memory predicate (`accOK`: `MemOK` or `DevOK`) for the simulation, whose memory fields are proved on the device paths from `Rel` (`sailSimAcc`), and the per-kind theorem for the loads and stores at a device, generated (`sail_semOf_sound_dev`, with a control that refuses LW against LH's term and SW against SH's). Sail's device code is proved equal to `Arch`'s for every 4-byte data access in a device's region, faults included (`Rel.mem_read_mmio`, `Rel.mem_write_value_mmio`), by rewriting Sail's monad, never unfolding `bind`. `DevOK` is exactly an access that succeeds, against `Arch`'s own code (`DevOK.read_ok`, `DevOK.write_ok`); every other device access faults. `Rel` and `Frame` are unchanged: a device write touches only registers `Rel` relates | `Bridge/Device.lean`: `Rel.clint_load`, `Rel.htif_load`, `Rel.clint_store`, `Rel.htif_store`, `Rel.mem_read_mmio`, `Rel.mem_write_value_mmio`, `Rel.vmem_read_dev`, `Rel.vmem_write_dev`, `DevOK`; `Bridge/ISemSailDev.lean`: `sailSimAcc`, `sail_sim_acc`, `sail_semOf_sound_dev`, `exec_isemD`, `exec_dev` |
 | **End to end, from a program image to the program's real end**: a run of ClassI, M and device steps (`ClassIMDRun`, HTIF running) that ends with a step that sets HTIF's `done` (`ClassIMDEnd`), from the image: Sail's own `loop ()` after its start sequence returns, in a state `s'`; `lift_run engine:<name>`, given any fuel beyond the run, stops because HTIF signalled the end (`.done`) after the same steps; `s'` is related by `Rel` to `Arch`'s machine after the last step, the engine's view is that machine after the driver's last step; Sail's `htif_done` and `htif_exit_code` and `minstret` are the engine's | **proved** (M4, device accesses). Assumes what `lift_eq_sail_from_image` assumes (even entry, Sail's whole RAM filled at the start, the fuel `n + 1 ≤ 2 ^ 62` for `loop`) and `ClassIMDEnd n` on `Arch`'s run. The shape follows the code: Sail's loop does not tick the clock after HTIF's end (`loop.while_body_0`), while `Arch.driverStep` (the engines') ticks on every second step, so on a last step that falls on a tick the engine's view is `tick_clock` of the related machine (only `mcycle`, `mtime`, `mip` differ; HTIF and `minstret` do not). The run theorems are proved once for steps that may write HTIF (`StepRun`: HTIF still running after each step; `StepSound`'s forms are its instances, statements unchanged), and once for the last step (`RunEnd.lean`) | `Bridge/ClassIMD.lean`: `lift_eq_sail_to_end_from_image_classIMD`, `lift_exit_eq_sail_to_end_classIMD`, `engine_eq_sail_to_end_classIMD`, `sail_loop_to_end_classIMD`, `arch_eq_sail_to_end_classIMD`, `try_step_eq_classIMD`, `arch_eq_sail_on_classIMD`; `Bridge/RunEnd.lean` (`…_to_end_run`, `loop_while_done`, `loopBody_end`); `Bridge/Run.lean` (`StepRun`) |
-| The same for a misaligned load or store (the terms trap, as `Arch` and Sail do), a load or store at a device that faults (a width of 1 or 2 bytes, another offset), or one to no device | **not yet**: the traps are M4's next part (a trap in the step). The device lemmas already cover the faults (`Rel.mem_read_mmio`, `Rel.mem_write_value_mmio`) | — |
+| **The trap path: Sail's entry into a synchronous exception is `Arch`'s**, under `Rel`: `mcause` (the interrupt bit and the cause), `mepc`, `mtval`, `mstatus` (MPIE := MIE, MIE := 0, MPP := the privilege), the privilege (Machine), and the pc at the trap vector (`mtvec`, direct or vectored); everything else unchanged, frame kept | **proved** (M4, traps), once, for every privilege the trap is taken from, every cause and value, every pc (`Rel.exception_handler_trap`, what ECALL's `Trap` result will use), and `trap_handler` for interrupts too. Nothing is delegated: `medeleg` is 0 and S is off, so the delegatee is Machine (`Rel.exception_delegatee`). The models differ only on a reserved `mtvec` mode (`Arch` jumps to 0, Sail stops with an internal error); `Rel` already excludes it (`Inv.mtvec`) and no step stores one (Sail's `legalize_tvec` keeps the old mode). Sail's callbacks look the five register names up in its CSR name map (a string match, checked by the kernel) and change nothing. After the trap `Inv` holds and the trap vector is even. Stepped by rewriting; no proof unfolds `bind` | `Bridge/Trap.lean`: `Rel.handle_exception`, `Rel.exception_handler_trap`, `Rel.trap_handler`, `Rel.exception_delegatee`, `tvec_addr_eq`, `handle_exception_nextPC_even` |
+| **`Arch` equals Sail on a load or store that traps**, in M2.4's form `ExecRel`: misaligned (`MisOK`: LH, LHU, LW, SH, SW at an address that is not a multiple of the width; `E_Load_Addr_Align`/`E_SAMO_Addr_Align` before any access) or faulting (`FaultOK`: aligned, at a device that refuses it, a width of 1 or 2 bytes or another offset than the seven registers of `DevOK`, or where there is no device and no memory; an access fault); nothing changes | **proved** (M4, traps), under `Rel` and the new side conditions next to `MemOK` and `DevOK`, on G2's route: the simulation with the faults (`sailSimT`, memory predicate `accOKT`: `MemOK`, `DevOK` or `FaultOK`; a misaligned access is never reached, the terms trap first) and the per-kind theorems, generated (`sail_semOf_sound_mis`, `sail_semOf_sound_fault`, with controls that refuse misaligned LW against LH's term and SW against SH's, faulting LW against LB's and SW against SB's). `FaultOK.read_err`, `FaultOK.write_err`: against `Arch`'s own code, these accesses fault and change nothing. Sail's 4-byte device faults reuse the device lemmas (`Rel.mem_read_mmio`, `Rel.mem_write_value_mmio`); the 1- and 2-byte device accesses and the accesses to no device are new (`Rel.mem_read_mmio_narrow`, `Rel.mem_read_none`, ...) | `Bridge/Fault.lean`: `MisOK`, `FaultOK`, `Rel.vmem_read_mis`, `Rel.vmem_write_mis`, `Rel.vmem_read_fault`, `Rel.vmem_write_fault`; `Bridge/ISemSailTrap.lean`: `sailSimT`, `exec_isemT`, `exec_mis`, `exec_fault` |
+| **A step whose instruction traps, and `Arch`, every engine with the contract and `lift_run` equal to Sail's model on runs that may trap, to the program's end** (`ClassIMTRun`, `ClassIMTEnd`: each step a ClassI or M instruction whose load or store is `MemOK`, `DevOK`, `MisOK` or `FaultOK`, retiring or trapping) | **proved** (M4, traps). On a trapping step both `try_step`s run `handle_exception`, then `tick_pc`, and do not count `minstret` (`StepTrap`, `try_step_trap`). What the run theorems use of a step is now that `Arch` and Sail agree on it (`StepAgree`), whatever its result, with the machine after the step `Arch.try_step`'s (`stepNext`); a retiring `StepOK` step is one, a trapping step another. The run, engine and end-to-end theorems are proved once for that (`StepRunAny`, `StepEndAny`, `RunEndAny`: `…_any`); the `StepRun` forms are their instances, statements unchanged. A ClassI or M instruction retires or traps with a `Memory_Exception`, nothing else (`exec_result_classIM`). A device-class run from a related state is one of these (`ClassIMDRun.toClassIMTRun`, `ClassIMDEnd.toClassIMTEnd`). Same assumptions as `lift_eq_sail_to_end_from_image_classIMD` | `Bridge/ClassIMT.lean`: `lift_eq_sail_to_end_from_image_classIMT`, `lift_exit_eq_sail_to_end_classIMT`, `lift_eq_sail_from_image_classIMT`, `engine_eq_sail_to_end_classIMT`, `arch_eq_sail_on_classIMT`, `try_step_eq_classIMT`, `StepT.agree`; `Bridge/Trap.lean`: `StepTrap`, `try_step_trap`, `arch_try_step_trap`; the generic forms in `Bridge/Step.lean` (`stepNext`, `StepAgree`), `Run.lean` (`StepRunAny`), `FastSail.lean`, `EndToEnd.lean`, `RunEnd.lean` (`StepEndAny`, `RunEndAny`) |
 | A load or store to the ROM (0x1000, 4 KiB) | **not covered**, and not true as the models stand: `Arch` reads its total memory (0 where the image has no byte), Sail's memory fails on a byte never written (lean-sail's `readByte`, `OutOfMemoryRange`) and the oracle writes no ROM byte (`Oracle/Start.lean`); a scratch evaluation from the oracle's start gives `Arch` 0 and Sail the error `4096 Out of Memory Range`. `Rel` relates RAM bytes only and `Frame` keeps every other byte, while both models let a store write the ROM; covering it would change `Rel` | — |
 | The same on every other instruction (CSR instructions, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, the reserved fences, illegal and compressed instructions) | **not covered**: `semOf` gives `none`. `ISem` has no statement yet for a read after a write (CSR writes) or for outcomes other than a trap with a value (G2, M4) | — |
 | The compiled `ISem` terms (`Stmt.exec` as native code) agree with `Arch` | **tested**: the 46 terms against `Arch.execute` on 500 random machines each, `semOf`'s dispatch, four wrong pairs caught; the proof step refuses a wrong term | `tests/isem_test.sh` (quick tier, `lift_isem`) |
-| `Arch` equals Sail on every other step: CSR instructions, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, every trap, interrupts, faulting device accesses (a run with one such step is outside `ClassIMDRun`; M steps are proved since M4's first slice, and the device accesses that succeed since M4's device accesses, above) | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
+| `Arch` equals Sail on every other step: CSR instructions, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, illegal instructions, fetch faults, interrupts (a run with one such step is outside `ClassIMTRun`; M steps are proved since M4's first slice, the device accesses that succeed since M4's device accesses, and the loads and stores that trap, with the trap entry, since M4's traps, above) | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
 | Compressed (C) instructions | **not run**: `Arch` and `Fast` stop at the first one (M4) | — |
 | The start: `Arch.init` and Sail's start sequence give related states | **proved** for a Sail state whose registers are at their reset values (`RegsAtReset`) and whose RAM holds the image's memory at every byte; and so for the oracle's own start state with the whole RAM filled (`fill:2097152`, 2 GiB), for an image whose entry is even. What remains: the oracle fills 64 KiB by default (`fill:64`). Its start state is the same on every byte it has and lacks the others, so `Rel` does not hold there; that a run reading only bytes it has is the same run is **tested, not proved** (a read of another byte stops the oracle with an error). The lockstep compares the start at step 0 | `Bridge/Reset.lean`: `startSeq_rel`; `Bridge/OracleStart.lean`: `initRegs_atReset`, `initMem_ram`, `oracle_start_rel` |
 | The loader builds well-formed pages, and their view is the image's memory | **proved** for every image: the pages are well formed (`PagesOK`), and their view is `imageMem img`, the last covering segment's byte at each address below 2^32 (0 where no segment covers it) | `Proof/Loader.lean`: `pagesOf_ok`, `viewMem_pagesOf` |
-| **End to end, from a program image:** if `Arch`'s run from the loaded start is ClassI for `n` steps, `lift_run`'s run (any engine with the contract, through the selector) and Sail's start sequence followed by its generated loop end in related states | **proved**. Assumes: the image's entry is even; `ClassIRun n` from the start (a predicate on `Arch`'s run); Sail starts from the oracle's start state with the whole RAM filled; for Sail's `loop` itself, `n ≤ 2 ^ 62` (its fuel). The rest is the trust base (below). With M instructions too: `lift_eq_sail_from_image_classIM` (`ClassIMRun`, above); with device accesses, and to the program's end: `lift_eq_sail_to_end_from_image_classIMD` (above) | `Bridge/EndToEnd.lean`: `lift_eq_sail_from_image`, `engine_eq_sail_from_image` |
+| **End to end, from a program image:** if `Arch`'s run from the loaded start is ClassI for `n` steps, `lift_run`'s run (any engine with the contract, through the selector) and Sail's start sequence followed by its generated loop end in related states | **proved**. Assumes: the image's entry is even; `ClassIRun n` from the start (a predicate on `Arch`'s run); Sail starts from the oracle's start state with the whole RAM filled; for Sail's `loop` itself, `n ≤ 2 ^ 62` (its fuel). The rest is the trust base (below). With M instructions too: `lift_eq_sail_from_image_classIM` (`ClassIMRun`, above); with device accesses, and to the program's end: `lift_eq_sail_to_end_from_image_classIMD` (above); with steps that trap: `lift_eq_sail_to_end_from_image_classIMT` (above) | `Bridge/EndToEnd.lean`: `lift_eq_sail_from_image`, `engine_eq_sail_from_image` |
 | Sail's real `loop` (a `while`) is what the theorems speak of | **proved**. LiveHD's patch 0002 of Sail's Lean backend emits every `while` without a termination measure as a total loop with fuel, so there is no copy: `loop` is `loop.while_0` with fuel `2 ^ 62` from `(0, 0)` (`rfl`), and `n ≤ 2 ^ 62` iterations of `loop.while_0` are the start of `loop`'s run. What remains: the fuel. Sail's `while` has no bound, while the Lean `loop` stops after `2 ^ 62` iterations; no run comes near it. Tested too: on 63 riscv-tests, `loop` and `loop.while_0` give the step driver's verdict and `minstret` | `Bridge/Loop.lean`: `loop_eq`, `loop_while_add`, `loop_prefix`; `Bridge/Run.lean`: `sail_loop_on_classI`; `tests/sail_loop_test.sh` |
 | `lift_run` itself: reading the ELF, finding `tohost`, the commit log, printing (the run it calls is proved, above) | **tested, not proved** | `sim/lift_run.lean` |
 | The commit log on every engine (`IsaEngine.logRun`, stepping by `runStats s 1`), and the lockstep harness | **tested, not proved**: whole runs by each path (`run`, `runStats`, `logRun`) end the same and give the same commit log on both engines; `lift_run engine:arch` gives `engine:fast`'s commit log on 63 riscv-tests | `pass/ISA/Shared/LIFT/Engine.lean`, `LIFTRVSail/EngineLockstep.lean`, `tests/engine_lockstep_test.sh`, `tests/engine_riscv_tests.sh` |
@@ -82,6 +86,15 @@ shape: the first store leaves `done` false (no complete command yet), the second
 command, device 0 with payload bit 0, and sets `done` (`Arch.htif_store`). riscv-tests are outside the
 class (CSR writes and `mret` at their start).
 
+**ClassI, M, devices and traps** (`Bridge/ClassIMT.lean`), the class of the `_classIMT` theorems: a step
+is a `StepT` step when it has no pending interrupt, a 32-bit instruction fetched from RAM, a ClassI or
+M instruction, and its load or store is `MemOK`, `DevOK`, misaligned (`MisOK`) or faulting (`FaultOK`).
+It may retire or trap: a trapping step enters the trap handler (`mcause`, `mepc`, `mtval`, `mstatus`,
+Machine mode, the pc at `mtvec`'s vector) as Sail does. `ClassIMTRun` and `ClassIMTEnd n` ask that of
+the run's steps as `ClassIMDRun` and `ClassIMDEnd` do; every `ClassIMDRun` from a related state is a
+`ClassIMTRun`. Programs that take a trap usually run a handler written with CSR instructions and
+return with `mret`, which are outside the class (M4's next part).
+
 **Words used above.**
 - *Pages:* `Fast`'s memory, 2^20 pages of 4 KiB, each a `ByteArray`. A page never written is empty
   and reads as 0.
@@ -117,7 +130,7 @@ class (CSR writes and `mret` at their start).
 | layer | what | form | state |
 |---|---|---|---|
 | Sail | Sail RISC-V's RV32IMC model, translated to Lean by Sail | executable Lean; hash-map state in a monad; about 58k instructions/s | done (M1, `Sail/`) |
-| `Arch` | the same ISA as a plain model, written for proofs | total functions over `BitVec`, one per Sail function; one `match` decoder | runs, the same as Sail at every step (M2.1, `LIFTRVSail/Arch`); proved equal to Sail on ClassI, the base integer class (M2.4, `LIFTRVSail/Bridge`), and on ClassI with M (M4) |
+| `Arch` | the same ISA as a plain model, written for proofs | total functions over `BitVec`, one per Sail function; one `match` decoder | runs, the same as Sail at every step (M2.1, `LIFTRVSail/Arch`); proved equal to Sail on ClassI, the base integer class (M2.4, `LIFTRVSail/Bridge`), and on ClassI with M, the device accesses and the loads and stores that trap (M4) |
 | `Fast` | the simulator | machine words; registers in an `Array UInt32`; memory in `ByteArray` pages; the state passed as arguments of a tail-recursive loop; a fast path for the base-integer and M instructions that do not trap, `Arch`'s own step for the rest | runs, the same as `Arch` at every step (M2.2, `LIFTRVSail/Fast`, `lift_run`); proved equal in M2.3 |
 
 Why not run Sail's model directly: its state is hash maps, its decoder tries 68 patterns in a row,
@@ -532,9 +545,102 @@ their types and definitions).
   Sail's `htif_done` holds, and its `htif_exit_code` and `minstret` are the engine's view's.
 - **Cost:** `Device` 4.3 s, `ISemSailDev` 2.2 s, `RunEnd` 0.6 s, `ClassIMD` 1.5 s with lake on an
   unloaded machine; the bridge's gate has 212 lines, each with only the standard axioms.
-- **Not covered:** faulting device accesses and misaligned accesses (a trap in the step), the ROM
-  (see "What is proved, and what is not"), CSR and system instructions, interrupts, compressed
-  instructions; a run that leaves the class before its end.
+- **Not covered:** faulting device accesses and misaligned accesses (a trap in the step: proved since,
+  below), the ROM (see "What is proved, and what is not"), CSR and system instructions, interrupts,
+  compressed instructions; a run that leaves the class before its end.
+
+## Traps in the step (milestone M4)
+
+Until now every step the proofs took retired. This part of M4 proves Sail's entry into a synchronous
+exception equal to `Arch`'s once, the loads and stores that trap, and a step whose instruction traps,
+and widens the run, engine and end-to-end theorems to runs that may take such steps. `Arch`, `Fast`,
+Sail, `Rel` and every existing statement are unchanged (checked under `pp.all`: 1841 of the 1844
+declarations of the bridge keep their types and definitions; the other 3 are the compiler's
+auxiliary matchers of old pattern-matching proofs that are now instances of the new forms).
+
+- **The trap path** (`Bridge/Trap.lean`). From the code (`Arch/Trap.lean`; Sail's `SysControl.lean`,
+  `SysExceptions.lean`): `exception_delegatee` reads `medeleg` (0 under `Rel`) and S (off), so every
+  trap goes to Machine; `trap_handler` writes `mcause`, three times `mstatus` (each write reads the
+  last), `mtval`, `mepc` and the privilege, then runs `track_trap`'s callbacks and returns
+  `prepare_trap_vector` of the new `mcause`. `Rel.trap_handler` relates `Arch`'s machine after each of
+  Sail's eight writes (`Rel.setReg`, the invariants kept: MPP becomes the old privilege's 0b00 or 0b11,
+  MPRV and `mtvec` are not written); Sail's reads after its own writes go through the register map.
+  The callbacks look `mstatus`, `mstatush`, `mcause`, `mtval` and `mepc` up in Sail's CSR name map (a
+  string match), which the kernel checks by evaluation (`csr_name_mepc` and the others, `rfl`).
+  `Rel.exception_handler_trap` (any privilege, cause, value and pc) and `Rel.handle_exception` (the
+  trap of a fault at the pc) follow. **Where the models differ:** on a reserved `mtvec` mode `Arch`'s
+  `prepare_trap_vector` returns 0 and Sail's stops with `internal_error "Invalid tvec mode"`. No new
+  side condition: `Rel`'s `Inv.mtvec` already says the mode is direct or vectored, `Arch.init` has
+  `mtvec = 0`, and Sail's `legalize_tvec` keeps the old mode on a write of a reserved one. Sail's other
+  assertions on the path (delegation to Supervisor, the User and virtual privileges in `trap_handler`)
+  are unreachable, the delegatee being Machine.
+- **The loads and stores that trap** (`Bridge/Fault.lean`), next to `MemOK` and `DevOK`: `MisOK` (the
+  address is not a multiple of the width) and `FaultOK` (aligned, and in a device's region but not one
+  of the seven registers of `DevOK`, a 1- or 2-byte access included, or where there is no device and no
+  memory). `FaultOK.read_err` and `FaultOK.write_err` prove against `Arch`'s own code that such an
+  access faults and changes nothing; an access that ends exactly at `tohost` is in HTIF's window and
+  faults in both models. Under `Rel`, Sail's code gives the same: the 4-byte device faults through the
+  device lemmas (`Rel.mem_read_mmio`, `Rel.mem_write_value_mmio`, the state after a write being Sail's
+  own, `devWrite`), the 1- and 2-byte device accesses (`Rel.mem_read_mmio_narrow`,
+  `Rel.mem_write_value_mmio_narrow`: the devices answer 4 and 8 bytes only, and HTIF's store returns
+  before any write) and the accesses to no device (`Rel.mem_read_none`, `Rel.mem_write_value_none`) new;
+  the virtual accesses (`Rel.vmem_read_fault`, `Rel.vmem_write_fault`, `Rel.vmem_read_mis`,
+  `Rel.vmem_write_mis`: the misaligned trap comes before any access). The ROM stays out (`FaultOK`'s
+  second case asks for no memory at all).
+- **G2's route, widened** (`Bridge/ISemSailTrap.lean`): the simulation with the memory predicate
+  `accOKT` (`MemOK`, `DevOK` or `FaultOK`; `sailSimT`, both interfaces giving the same fault and Sail's
+  state staying related to `Arch`'s unchanged machine); a misaligned access needs nothing there,
+  because the terms test the alignment and trap before the access. The per-kind theorems are
+  generated by the bridge tactic with the trap lemmas (`sail_semOf_sound_mis`,
+  `sail_semOf_sound_fault`; rows that cannot have the side condition are vacuous: a 1-byte access is
+  never misaligned), with four controls that refuse a wrong pairing (misaligned LW against LH's term,
+  SW against SH's; faulting LW against LB's term, SW against SB's). Then `exec_isemT` (under
+  `ExecSideT`: `ExecSideD`, `MisSide` or `FaultSide`), `exec_mis`, `exec_fault`.
+- **A step that traps** (`StepTrap`, `Bridge/Trap.lean`): no pending interrupt, `FetchOK`, the execute
+  lemma, and `Arch`'s `execute` returns a `Memory_Exception`. Both `try_step`s then run
+  `handle_exception`, `tick_pc`, and do not count `minstret` (`arch_try_step_trap`, `try_step_trap`;
+  the machine after the step `trapResult`).
+- **The step's result, generalized.** The run theorems used a step only through `StepOK` (it retires)
+  and its result `stepResult`. They now use only that `Arch` and Sail agree on the step
+  (`StepAgree`, `Bridge/Step.lean`), with the machine after the step `Arch.try_step`'s own
+  (`stepNext`): a `StepOK` step is one (`StepOK.agree`, `stepNext_of`), a `StepTrap` step another
+  (`StepTrap.agree`). The run, engine and end-to-end theorems are proved once for that (`StepRunAny`,
+  `StepEndAny`, `RunEndAny`: `arch_eq_sail_on_any`, ..., `lift_exit_eq_sail_to_end_any`); the `StepRun`
+  forms are their instances, statements unchanged, as each earlier part did. The `…_any` proofs are the
+  `…_run` proofs moved; the one on Sail's start state now steps the monad with `bind_of`
+  (`Reset.lean`) instead of unfolding `EStateM.bind`, the others keep their M2.4 steps (`sail_simp` on
+  an abstract state). Slice 3 (CSR and system instructions) and interrupts add more `StepAgree` steps
+  without touching the run.
+- **The class** (`Bridge/ClassIMT.lean`): `StepT` is a ClassI or M instruction whose load or store is
+  `MemOK`, `DevOK`, `MisOK` or `FaultOK`, and it may retire or trap: a ClassI or M instruction's
+  `execute` returns `Retire_Success` or a `Memory_Exception`, nothing else (`exec_result_classIM`);
+  `StepT.agree` takes the retiring case through `StepOK`, the trapping one through `StepTrap`. A jump
+  to a target with bit 1 set while C is off also traps and is covered (unreachable from the image's
+  start: C is on there and no instruction of the class writes `misa`). `ClassIMTRun := RunOf StepTR`,
+  `ClassIMTEnd := RunEndAny StepTR StepTE` (HTIF still running after each step; the last one sets
+  `done`). Every device-class run from a related state is one (`ClassIMDRun.toClassIMTRun`,
+  `ClassIMDEnd.toClassIMTEnd`), so `lift_eq_sail_to_end_from_image_classIMT` contains
+  `lift_eq_sail_to_end_from_image_classIMD`; its statement is that theorem's with `ClassIMTEnd`:
+  ```lean
+  theorem lift_eq_sail_to_end_from_image_classIMT {name : String} {b : AnyEngine RefState}
+      (hsel : selectEngine name = .ok b) (img : HDLProof.Run.Image) (tohost : Option Nat)
+      (heven : img.entry % 2 = 0) (n : Nat) (hc : ClassIMTEnd n (archStart img tohost)) :
+      ∃ a' i' s', Rel a' s' ∧ a'.htif.done = true ∧
+        (∀ r, (startSeq img.entry tohost >>= fun _ => loop.while_0 (n + 1 + r) (0, 0))
+            (startState img ramKiB) = .ok (i', 0) s') ∧
+        (n + 1 ≤ 2 ^ 62 → (startSeq img.entry tohost >>= fun _ => loop ()) (startState img ramKiB) = .ok () s') ∧
+        ∀ r, b.engine.view (b.engine.run (b.engine.load img tohost) (n + 2 + r)).1 =
+            (if i' + 1 = 2 then (Arch.tick_clock a', 0) else (a', i' + 1)) ∧
+          (b.engine.run (b.engine.load img tohost) (n + 2 + r)).2 = (.done, r + 1)
+  ```
+  (`Oracle.` prefixes dropped here), and `lift_exit_eq_sail_to_end_classIMT` states the verdict.
+- **Cost:** `Trap` 14 s (most of it relating `Arch`'s machine after each of the eight writes),
+  `ISemSailTrap` 4.2 s, `Fault` 1.1 s, `ClassIMT` 0.7 s with lake on an unloaded machine; the bridge's
+  gate has 346 lines, each with only the standard axioms.
+- **Not covered:** a program that handles its trap: a handler uses CSR instructions and returns with
+  `mret` (M4's next part, which this trap path serves); fetch faults, illegal instructions, ECALL and
+  EBREAK as steps (the trap path covers their entry, their step lemmas are not written); interrupts;
+  compressed instructions; the ROM.
 
 ## The link to the RTL (milestone M3)
 
@@ -598,7 +704,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 | M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
 | M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
-| M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | M proved: its `execute` through `ISem` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem (`Bridge/ClassIM.lean`, `lift_eq_sail_from_image_classIM`). Device accesses that succeed (LW, SW at the CLINT and HTIF) proved, and runs with them to the program's real end (HTIF's `done`, the exit code), from a program image (`Bridge/ClassIMD.lean`, `lift_eq_sail_to_end_from_image_classIMD`); the ROM not covered (`Rel` relates RAM only; Sail has no ROM byte). The rest open: traps (faulting and misaligned accesses), CSR and system instructions, interrupts, C |
+| M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | M proved: its `execute` through `ISem` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem (`Bridge/ClassIM.lean`, `lift_eq_sail_from_image_classIM`). Device accesses that succeed (LW, SW at the CLINT and HTIF) proved, and runs with them to the program's real end (HTIF's `done`, the exit code), from a program image (`Bridge/ClassIMD.lean`, `lift_eq_sail_to_end_from_image_classIMD`); the ROM not covered (`Rel` relates RAM only; Sail has no ROM byte). Traps in the step proved: Sail's trap entry (`handle_exception`) is `Arch`'s, misaligned and faulting loads and stores, and runs whose steps may trap, to the program's end (`Bridge/Trap.lean`, `Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`). The rest open: CSR and system instructions (ECALL, EBREAK, MRET, ...), interrupts, C |
 | M5 | speed O2 and O3 | |
 | M6 | checkpoints, the paged-memory default, format documents | |
 
@@ -621,7 +727,10 @@ step makes (interrupts, the HTIF window, the clock tick).
 | `formats/commit_log.md` | the commit log of `lift_run` (Spike's `--log-commits` syntax), the same on every engine, and how it is compared with Spike's and Sail's | — |
 | `../../formats/isa_engine.md` | the engine interface: fields, the selector, the contract and the theorems, the output formats, how to add an engine | — |
 | `LIFTRVSail/SailAudit.lean` | the axiom gate lines of the Sail model's entry points (decoder, `execute`, `try_step`, `loop`, and `loop.while_0`, the fuel loop the backend emits for `loop`'s `while`) and of the oracle's start (`initMem`, `startState`, `startSeq`) | lake |
-| `LIFTRVSail/Bridge/` | the bridge (M2.4): `Arch` equal to Sail's model on ClassI, kernel-only (see "The bridge" below); the start (`Reset.lean`, `OracleStart.lean`) and the end-to-end theorem (`EndToEnd.lean`); the bridge through `ISem` (G2: `ISemSail.lean`, Sail's state as an `ISem` state and the simulation; `ISemSailReify.lean`, the bridge tactic's configuration for Sail; `ISemSailTerms.lean`, Sail's `execute` as each term and `Arch` = Sail on the 46 kinds, M included, with the control); M in the step and run theorems (M4: `ClassIM.lean`); the device accesses and the program's end (M4: `Device.lean`, Sail's CLINT and HTIF code under `Rel`; `ISemSailDev.lean`, G2's route widened to the devices, with its control; `RunEnd.lean`, runs to HTIF's `done`; `ClassIMD.lean`, the class with devices and its theorems to the end); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
+| `LIFTRVSail/Bridge/` | the bridge (M2.4): `Arch` equal to Sail's model on ClassI, kernel-only (see "The bridge" below); the start (`Reset.lean`, `OracleStart.lean`) and the end-to-end theorem (`EndToEnd.lean`); the bridge through `ISem` (G2: `ISemSail.lean`, Sail's state as an `ISem` state and the simulation; `ISemSailReify.lean`, the bridge tactic's configuration for Sail; `ISemSailTerms.lean`, Sail's `execute` as each term and `Arch` = Sail on the 46 kinds, M included, with the control); M in the step and run theorems (M4: `ClassIM.lean`); the device accesses and the program's end (M4: `Device.lean`, Sail's CLINT and HTIF code under `Rel`; `ISemSailDev.lean`, G2's route widened to the devices, with its control; `RunEnd.lean`, runs to HTIF's `done`; `ClassIMD.lean`, the class with devices and its theorems to the end); traps in the step (M4:
+`Trap.lean`, Sail's trap entry under `Rel` and the step whose instruction traps; `Fault.lean`, the
+misaligned and faulting loads and stores; `ISemSailTrap.lean`, G2's route widened to them, with its
+control; `ClassIMT.lean`, the class with traps and its theorems to the end); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
 | `LIFTRVSail/Oracle/` | `lift_oracle`: the Sail model as a test oracle on an ELF, and its self-test (`Start.lean`: its start memory, start state and start sequence, which the bridge's start theorem names; `Asm.lean`: RV32I, M and Zicsr encoders for programs assembled at test time; `Regs.lean`: generated by `Sail/intake/gen_regs.py`). `lift_lockstep` (`Lockstep.lean`): `Arch` and the Sail model side by side, compared after every step (pc, x1..x31, the privilege, every CSR `Arch` models, HTIF, the bytes each store wrote, and the Sail registers `Arch` takes as constants); its programs (`Programs.lean`: directed self-tests and random programs from a seed) | lake |
 | `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`, through the engine harness: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `engine_lockstep.lean` (any two engines: self-tests, control, random programs, whole runs, an ELF) with `engine_lockstep_test.sh` (quick tier: the control on both orders, the self-tests with `arch` under test, whole runs of 29 programs, the selector's refusal) and `engine_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run engine:arch` on the 63 riscv-tests, its commit logs against `engine:fast`'s, and `arch` against `fast` step by step); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: Sail's generated loop, `lift_oracle loop:sail` and `loop:fuel`, against the oracle's step driver: the same verdict and `minstret`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms; since G2 that build includes the bridge through `ISem` and its control, `#isem_bridge_refuses`); `isem_random.lean` with `isem_test.sh` (quick tier, `lift_isem`: the 46 `ISem` terms against `Arch.execute`, native, on 500 random machines each; `semOf`'s dispatch; four wrong pairs that must be caught; the 16 rows that can trap trapped; the proof step, `isem_prove`, refuses SLT against SLTU's term) | — |
 

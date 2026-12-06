@@ -18,6 +18,11 @@ The class enters the proof only through the execute lemma and the even `nextPC`.
 is proved once for any step with those facts (`StepOK`: `try_step_of`, `arch_try_step_of`), and
 `try_step_eq` and `arch_try_step` are its instances for ClassI (`StepI.toStepOK`); the widened class
 with M (`ClassIM.lean`) is another.
+
+A step whose instruction traps (milestone M4: traps) does not retire. What the run theorems use of
+any step is that `Arch` and Sail agree on it (`StepAgree`), with the machine after the step
+`Arch.try_step`'s (`stepNext`); a `StepOK` step is one (`StepOK.agree`, `stepNext_of`), a trapping step
+another (`StepTrap.agree`, `Trap.lean`).
 -/
 import LIFTRVSail.Bridge.StepBase
 import LIFTRVSail.Bridge.Decode
@@ -253,5 +258,36 @@ its state holds `Arch`'s next machine, and the frame is kept. -/
 theorem try_step_eq (h : Rel a s) (hs : StepI a) (n : Nat) :
     ∃ s', try_step n true s = EStateM.Result.ok false s' ∧ Rel (stepResult a) s' ∧ Frame s s' :=
   try_step_of h (hs.toStepOK h.inv) n
+
+/-! ## The step's result, retire or trap (milestone M4: traps)
+
+A step that traps does not retire, so `stepResult` (the retire case) is not its result. The machine
+after any step is `Arch.try_step`'s own (`stepNext`); a step is one the run theorems can take when
+`Arch.try_step` and Sail's `try_step` agree on it (`StepAgree`). A `StepOK` step (it retires) is one
+(`StepOK.agree`, with `stepNext_of`); a step whose instruction traps is another (`Trap.lean`). -/
+
+/-- **The machine after a step**: `Arch.try_step`'s (the machine itself when `try_step` stops on an
+instruction `Arch` does not model). -/
+def stepNext (a : Arch.Machine) : Arch.Machine :=
+  match Arch.try_step a with
+  | .stepped _ m => m
+  | .unsupported _ => a
+
+/-- **What the run theorems use of one step, whatever its result** (retire or trap): `Arch.try_step`
+steps, not waiting, to `stepNext a`; and from every related Sail state, Sail's `try_step` succeeds, not
+waiting, in a state related to `stepNext a`, frame kept. -/
+structure StepAgree (a : Arch.Machine) : Prop where
+  arch : Arch.try_step a = .stepped false (stepNext a)
+  sail : ∀ (s : St), Rel a s → ∀ n : Nat,
+    ∃ s', try_step n true s = EStateM.Result.ok false s' ∧ Rel (stepNext a) s' ∧ Frame s s'
+
+/-- On a step that retires (`StepOK`), the machine after the step is `stepResult`. -/
+theorem stepNext_of (hs : StepOK a) (hinv : Inv a) : stepNext a = stepResult a := by
+  simp only [stepNext, arch_try_step_of hs hinv]
+
+/-- A step that retires (`StepOK`) is one the run theorems can take. -/
+theorem StepOK.agree (hs : StepOK a) (hinv : Inv a) : StepAgree a where
+  arch := by rw [stepNext_of hs hinv]; exact arch_try_step_of hs hinv
+  sail := fun _ h n => by rw [stepNext_of hs hinv]; exact try_step_of h hs n
 
 end LIFTRVSail.Bridge

@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4, devices included)
+# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4, devices and traps included)
 
 Built by lake (`lake build LIFTRVSail.Bridge.Audit`): the bridge imports Sail's model. Each line
 fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound`
@@ -14,6 +14,7 @@ import LIFTRVSail.Bridge.EndToEnd
 import LIFTRVSail.Bridge.ISemSailTerms
 import LIFTRVSail.Bridge.ClassIM
 import LIFTRVSail.Bridge.ClassIMD
+import LIFTRVSail.Bridge.ClassIMT
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -257,3 +258,148 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classIMD
 #audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classIMD
 #audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classIMD
+-- the step's result, retire or trap, and the run theorems once for steps of any result (StepAgree,
+-- StepRunAny, StepEndAny; the StepRun forms above are their instances: Step.lean, Run.lean,
+-- FastSail.lean, EndToEnd.lean, RunEnd.lean)
+#audit_axioms LIFTRVSail.Bridge.stepNext_of
+#audit_axioms LIFTRVSail.Bridge.StepOK.agree
+#audit_axioms LIFTRVSail.Bridge.StepRun.toAny
+#audit_axioms LIFTRVSail.Bridge.arch_driverStep_agree
+#audit_axioms LIFTRVSail.Bridge.loopBody_any
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_any
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_any
+#audit_axioms LIFTRVSail.Bridge.archRunN_agree_any
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_any
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_from_image_any
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_any
+#audit_axioms LIFTRVSail.Bridge.archRunN_agree_add_any
+#audit_axioms LIFTRVSail.Bridge.loopBody_end_any
+#audit_axioms LIFTRVSail.Bridge.StepEndAny.of_ok
+#audit_axioms LIFTRVSail.Bridge.RunEnd.toAny
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_to_end_any
+#audit_axioms LIFTRVSail.Bridge.sail_loop_to_end_any
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_any
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_any
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_any
+#audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_any
+-- milestone M4, traps: the trap path (Sail's handle_exception = Arch's under Rel: mcause, mepc, mtval,
+-- mstatus, the privilege, the trap vector), and a step whose instruction traps (Trap.lean)
+#audit_axioms LIFTRVSail.Bridge.bitvec2_cases
+#audit_axioms LIFTRVSail.Bridge.tvec_addr_eq
+#audit_axioms LIFTRVSail.Bridge.arch_exception_delegatee
+#audit_axioms LIFTRVSail.Bridge.Rel.exception_delegatee
+#audit_axioms LIFTRVSail.Bridge.csr_name_mstatus
+#audit_axioms LIFTRVSail.Bridge.csr_name_mstatush
+#audit_axioms LIFTRVSail.Bridge.csr_name_mcause
+#audit_axioms LIFTRVSail.Bridge.csr_name_mtval
+#audit_axioms LIFTRVSail.Bridge.csr_name_mepc
+#audit_axioms LIFTRVSail.Bridge.extractLsb_updateSubrange_disjoint
+#audit_axioms LIFTRVSail.Bridge.extractLsb_updateSubrange_same
+#audit_axioms LIFTRVSail.Bridge.privLevel_to_bits_eq
+#audit_axioms LIFTRVSail.Bridge.tval_eq
+#audit_axioms LIFTRVSail.Bridge.get_Mstatus_MIE_eq
+#audit_axioms LIFTRVSail.Bridge.tvec_addr_ne_none
+#audit_axioms LIFTRVSail.Bridge.prepare_trap_vector_even
+#audit_axioms LIFTRVSail.Bridge.Rel.trap_handler
+#audit_axioms LIFTRVSail.Bridge.exceptionType_bits_eq
+#audit_axioms LIFTRVSail.Bridge.Rel.exception_handler_trap
+#audit_axioms LIFTRVSail.Bridge.handle_exception_nextPC_even
+#audit_axioms LIFTRVSail.Bridge.Rel.handle_exception
+#audit_axioms LIFTRVSail.Bridge.trapResult_eq
+#audit_axioms LIFTRVSail.Bridge.run_hart_active_exec
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_trap
+#audit_axioms LIFTRVSail.Bridge.try_step_trap
+#audit_axioms LIFTRVSail.Bridge.stepNext_trap
+#audit_axioms LIFTRVSail.Bridge.StepTrap.agree
+#audit_axioms LIFTRVSail.Bridge.trapResult_htif
+-- the loads and stores that trap, misaligned (MisOK) or faulting (FaultOK), in Arch and in Sail under Rel
+-- (Fault.lean)
+#audit_axioms LIFTRVSail.Bridge.mmio_writable_eq_readable
+#audit_axioms LIFTRVSail.Bridge.FaultOK.congr
+#audit_axioms LIFTRVSail.Bridge.MisOK.urem_beq
+#audit_axioms LIFTRVSail.Bridge.MisOK.urem_ne
+#audit_axioms LIFTRVSail.Bridge.MisOK.width_ne_one
+#audit_axioms LIFTRVSail.Bridge.FaultOK.urem_beq
+#audit_axioms LIFTRVSail.Bridge.htif_load_err
+#audit_axioms LIFTRVSail.Bridge.htif_store_err
+#audit_axioms LIFTRVSail.Bridge.clint_load_err
+#audit_axioms LIFTRVSail.Bridge.clint_store_err
+#audit_axioms LIFTRVSail.Bridge.clintOff_of_devReg
+#audit_axioms LIFTRVSail.Bridge.htifOff_of_devReg
+#audit_axioms LIFTRVSail.Bridge.FaultOK.read_err
+#audit_axioms LIFTRVSail.Bridge.FaultOK.write_err
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_read_mis
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_write_mis
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_read_fault
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_write_fault
+#audit_axioms LIFTRVSail.Bridge.MisOK.tmod
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_read_mis
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_write_mis
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_read_none
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_write_value_none
+#audit_axioms LIFTRVSail.Bridge.Rel.clint_load_narrow
+#audit_axioms LIFTRVSail.Bridge.Rel.htif_load_narrow
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_read_mmio_narrow
+#audit_axioms LIFTRVSail.Bridge.Rel.clint_store_narrow
+#audit_axioms LIFTRVSail.Bridge.Rel.htif_store_narrow
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_write_value_mmio_narrow
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_read_fault
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_write_value_fault
+#audit_axioms LIFTRVSail.Bridge.tmod_two
+#audit_axioms LIFTRVSail.Bridge.vmem_read_of_mem_read_err
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_read_fault
+#audit_axioms LIFTRVSail.Bridge.extractLsb_all1
+#audit_axioms LIFTRVSail.Bridge.extractLsb_all2
+#audit_axioms LIFTRVSail.Bridge.vmem_write_of_mem_write_value_err
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_write_fault
+-- G2's route widened to the accesses that trap: the simulation with the faults, the generated per-kind
+-- theorems (misaligned, faulting), the composition (ISemSailTrap.lean)
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_rdMem_fault
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_wrMem_fault
+#audit_axioms LIFTRVSail.Bridge.arch_rdMem_fault
+#audit_axioms LIFTRVSail.Bridge.arch_wrMem_fault
+#audit_axioms LIFTRVSail.Bridge.sailSimT
+#audit_axioms LIFTRVSail.Bridge.sail_sim_t
+#audit_axioms LIFTRVSail.Bridge.sail_sim_run_t
+#audit_axioms LIFTRVSail.Bridge.sail_semOf_sound_mis
+#audit_axioms LIFTRVSail.Bridge.sail_semOf_sound_fault
+#audit_axioms LIFTRVSail.Bridge.semOf_accessOK_t
+#audit_axioms LIFTRVSail.Bridge.exec_isemT
+#audit_axioms LIFTRVSail.Bridge.loadStore_semOf
+#audit_axioms LIFTRVSail.Bridge.misSide_semOf
+#audit_axioms LIFTRVSail.Bridge.faultSide_semOf
+#audit_axioms LIFTRVSail.Bridge.exec_mis
+#audit_axioms LIFTRVSail.Bridge.exec_fault
+-- the class with traps, its step (retire or trap), run, engines and end to end, to the program's end
+-- (ClassIMT.lean)
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_read_err
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_write_err
+#audit_axioms LIFTRVSail.Bridge.arch_jump_to_result
+#audit_axioms LIFTRVSail.Bridge.exec_result_classIM
+#audit_axioms LIFTRVSail.Bridge.exec_mis_trap
+#audit_axioms LIFTRVSail.Bridge.exec_fault_trap
+#audit_axioms LIFTRVSail.Bridge.MemSideD.toMemSideT
+#audit_axioms LIFTRVSail.Bridge.side_of_memT
+#audit_axioms LIFTRVSail.Bridge.exec_classIMT
+#audit_axioms LIFTRVSail.Bridge.StepD.toStepT
+#audit_axioms LIFTRVSail.Bridge.StepT.side
+#audit_axioms LIFTRVSail.Bridge.StepT.exec
+#audit_axioms LIFTRVSail.Bridge.StepT.nextPC_even
+#audit_axioms LIFTRVSail.Bridge.StepT.agree
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_classIMT
+#audit_axioms LIFTRVSail.Bridge.try_step_eq_classIMT
+#audit_axioms LIFTRVSail.Bridge.stepNext_trap_classIMT
+#audit_axioms LIFTRVSail.Bridge.stepTR_run
+#audit_axioms LIFTRVSail.Bridge.stepTE_end
+#audit_axioms LIFTRVSail.Bridge.ClassIMDRun.toClassIMTRun
+#audit_axioms LIFTRVSail.Bridge.ClassIMDEnd.toClassIMTEnd
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classIMT
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_classIMT
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classIMT
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_classIMT
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_to_end_classIMT
+#audit_axioms LIFTRVSail.Bridge.sail_loop_to_end_classIMT
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMT
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classIMT
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classIMT
+#audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classIMT

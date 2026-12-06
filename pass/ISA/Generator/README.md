@@ -160,17 +160,25 @@ instances), and once more for the last step, which sets HTIF's `done`: from a pr
 and Sail's own `loop` end together with the same exit code (`Bridge/ClassIMD.lean`,
 `lift_eq_sail_to_end_from_image_classIMD`).
 
+Since M4's traps the route covers the loads and stores that trap too: misaligned (`MisOK`; the terms
+test the alignment and trap before the access, so the simulation needs nothing for them) and faulting
+(`FaultOK`; the simulation's memory predicate `accOKT` adds them, both interfaces giving the same
+fault), with the per-kind theorems made by the same bridge tactic (`sail_semOf_sound_mis`,
+`sail_semOf_sound_fault`, `Bridge/ISemSailTrap.lean`). Sail's trap entry is proved equal to `Arch`'s
+once (`Rel.handle_exception`, `Bridge/Trap.lean`), and the run theorems are proved once for any steps
+`Arch` and Sail agree on, retiring or trapping (`StepAgree`, `StepRunAny`; the `StepRun` forms are its
+instances): runs whose steps may trap go from a program image to the program's end with Sail
+(`Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`).
+
 ### What is left
 
-- Misaligned loads and stores (the terms carry the trap), faulting device accesses and accesses to
-  no device: a trap in the step (Sail's device code is already proved for the faults,
-  `Rel.mem_read_mmio`, `Rel.mem_write_value_mmio`). The ROM: `Rel` relates RAM bytes only, and Sail's
-  memory has no ROM byte at the oracle's start (route README).
-- For M4, the same scheme covers the CSR instructions and traps once `ISem` has the statements G1
-  lists (a read after a write, outcomes other than a trap with a value); the relation `Rel` already
-  covers the whole state, and the simulation needs only the new operations' lemmas. A further class
-  of steps that retire enters the step and run theorems through `StepSound`; a step that traps has
-  another result and needs its own step lemma.
+- The ROM: `Rel` relates RAM bytes only, and Sail's memory has no ROM byte at the oracle's start
+  (route README).
+- For M4, the same scheme covers the CSR instructions once `ISem` has the statements G1 lists (a read
+  after a write, outcomes other than a trap with a value); the relation `Rel` already covers the
+  whole state, and the simulation needs only the new operations' lemmas. Every further class of steps
+  (retiring or trapping, ECALL's `Trap` result through `Rel.exception_handler_trap`) enters the step
+  and run theorems through `StepAgree`, with no change to the run.
 
 ## G3: the verified compiler `ISem` → fast code
 
